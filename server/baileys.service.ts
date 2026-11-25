@@ -36,6 +36,21 @@ const MAX_AUTO_RECONNECT_ATTEMPTS = 3;
 // too fast was the stale-socket loop fixed below, not this delay.
 const RECONNECT_DELAY_MS = 15_000;
 
+// With a saved, working session a drop is almost always WhatsApp closing the
+// socket (428 Connection Terminated, 503 stream errors) and the right answer is
+// to come back with the same credentials. Those reconnects never give up: they
+// back off from RECONNECT_DELAY_MS up to this ceiling so a long outage costs at
+// most one attempt every 10 minutes instead of leaving us offline until
+// someone opens the panel.
+const SESSION_RECONNECT_MAX_DELAY_MS = 10 * 60_000;
+
+// 500 "Stream Errored (ack)" is reported by Baileys as badSession, but in
+// practice it is a transient stream error: on 18/11 and 24/11 wiping the creds
+// on the first one unlinked a perfectly good session and forced a new QR. Only
+// treat the session as dead after this many 500s in a row with no successful
+// "open" in between.
+const BAD_SESSION_WIPE_AFTER = 3;
+
 // If Baileys has emitted neither a QR nor "open" nor "close" this long after
 // the socket was created, consider the attempt hung and tear it down.
 const START_WATCHDOG_MS = 90_000;
@@ -53,6 +68,10 @@ let statusMessage: string | null = null;
 let consecutiveFailures = 0;
 let hasStoredSession = false;
 let lastDisconnectCode: number | null = null;
+// Reconnects in a row with stored creds since the last "open" (drives backoff).
+let sessionReconnectAttempts = 0;
+// 500s in a row since the last "open".
+let badSessionStreak = 0;
 
 // In-flight start, if any. Duplicate callers await/return this instead of
 // creating a second socket.
@@ -228,6 +247,21 @@ function clearWatchdog() {
   }
 }
 
+/**
+ * Reconnect with the stored credentials, backing off but never giving up.
+ * Does not touch consecutiveFailures, so startBaileys() is never paused.
+ */
+function scheduleSessionReconnect(reason: string) {
+  const delay = Math.min(
+    RECONNECT_DELAY_MS * 2 ** sessionReconnectAttempts,
+    SESSION_RECONNECT_MAX_DELAY_MS
+  );
+  sessionReconnectAttempts++;
+  statusMessage = `${reason} — reconectando con la sesión guardada…`;
+  console.log(`[Baileys] Reconnecting with stored session in ${Math.round(delay / 1000)}s (attempt ${sessionReconnectAttempts})`);
+  scheduleReconnect(delay);
+}
+
 function scheduleReconnect(delayMs: number) {
   clearReconnectTimer();
   reconnectTimer = setTimeout(() => {
@@ -297,6 +331,8 @@ export async function resetBaileysSession() {
   statusMessage = "Sesión reseteada";
   qrCode = null;
   consecutiveFailures = 0;
+  sessionReconnectAttempts = 0;
+  badSessionStreak = 0;
   hasStoredSession = false;
   lastDisconnectCode = null;
   console.log("[Baileys] Session reset — credentials wiped");
@@ -423,6 +459,10 @@ async function doStart(): Promise<WASocket | null> {
       discardSocket(s);
       connectionStatus = "disconnected";
       statusMessage = "La conexión se quedó colgada sin generar QR";
+      if (hasStoredSession) {
+        scheduleSessionReconnect("La conexión se quedó colgada");
+        return;
+      }
       consecutiveFailures++;
       if (consecutiveFailures < MAX_AUTO_RECONNECT_ATTEMPTS) scheduleReconnect(RECONNECT_DELAY_MS);
     }, START_WATCHDOG_MS);
@@ -485,6 +525,8 @@ function attachHandlers(s: WASocket, saveCreds: () => Promise<void>) {
       connectionStatus = "open";
       statusMessage = null;
       consecutiveFailures = 0;
+      sessionReconnectAttempts = 0;
+      badSessionStreak = 0;
       hasStoredSession = true;
       lastDisconnectCode = null;
       console.log("[Baileys] Connected to WhatsApp");
@@ -516,8 +558,30 @@ function attachHandlers(s: WASocket, saveCreds: () => Promise<void>) {
           scheduleReconnect(500);
           break;
         }
+        case DisconnectReason.badSession: {
+          badSessionStreak++;
+          if (hasStoredSession && badSessionStreak < BAD_SESSION_WIPE_AFTER) {
+            await flushAuthWrites();
+            console.warn(
+              `[Baileys] 500 (${err?.message}) — keeping stored credentials ` +
+              `(${badSessionStreak}/${BAD_SESSION_WIPE_AFTER} in a row before wiping)`
+            );
+            scheduleSessionReconnect(`Desconectado (${statusCode})`);
+            break;
+          }
+          // Repeated 500s right after reconnecting: the creds really are bad.
+          console.warn(`[Baileys] Session invalid (${statusCode}) ${badSessionStreak} times in a row — wiping stored credentials`);
+          statusMessage = "Sesión caducada en el teléfono — generando nuevo QR…";
+          await flushAuthWrites();
+          await deleteAllSessions(AUTH_KEY_PREFIX);
+          hasStoredSession = false;
+          consecutiveFailures = 0;
+          sessionReconnectAttempts = 0;
+          badSessionStreak = 0;
+          scheduleReconnect(2_000);
+          break;
+        }
         case DisconnectReason.loggedOut:
-        case DisconnectReason.badSession:
         case DisconnectReason.multideviceMismatch: {
           // The stored credentials are dead (device unlinked from the phone,
           // or corrupt). Reconnecting with them would just fail again, so
@@ -528,6 +592,8 @@ function attachHandlers(s: WASocket, saveCreds: () => Promise<void>) {
           await deleteAllSessions(AUTH_KEY_PREFIX);
           hasStoredSession = false;
           consecutiveFailures = 0;
+          sessionReconnectAttempts = 0;
+          badSessionStreak = 0;
           scheduleReconnect(2_000);
           break;
         }
@@ -550,6 +616,11 @@ function attachHandlers(s: WASocket, saveCreds: () => Promise<void>) {
           break;
         }
         default: {
+          if (hasStoredSession) {
+            // 428 / 503 / 408 with a good session: WhatsApp dropped the socket.
+            scheduleSessionReconnect(`Desconectado (${statusCode ?? "sin código"})`);
+            break;
+          }
           consecutiveFailures++;
           const qrExpired = !hasStoredSession && statusCode === DisconnectReason.timedOut;
           const base = qrExpired
