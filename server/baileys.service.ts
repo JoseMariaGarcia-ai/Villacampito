@@ -3,7 +3,8 @@
 // Auth state is persisted in MySQL so Railway deploys don't need a QR rescan.
 // When a message arrives:
 //   1. Save it to DB
-//   2. If AI is enabled (global + per-conversation), call Claude Sonnet
+//   2. If AI is enabled (global + per-conversation) and nobody has answered
+//      by hand in the last 30 minutes, call Claude Sonnet
 //   3. Send Claude's reply back via WhatsApp and save it to DB
 
 import type { WASocket } from "@whiskeysockets/baileys";
@@ -16,7 +17,16 @@ import {
   saveSession,
   deleteSession,
   deleteAllSessions,
+  pauseConversationAi,
+  getConversationByJid,
 } from "./whatsapp.db";
+import {
+  MINUTOS_PAUSA_HUMANA,
+  iaEnPausa,
+  nuevoIdPropio,
+  esMensajeHumanoDesdeMovil,
+  textoDelMensaje,
+} from "./pausaHumana";
 import { generateReply } from "./claude.service";
 import { createClientIfNotExists, getDb } from "./db";
 
@@ -644,10 +654,19 @@ function attachHandlers(s: WASocket, saveCreds: () => Promise<void>) {
   // Handle incoming messages
   s.ev.on("messages.upsert", async ({ messages: msgs, type }) => {
     if (s !== sock) return;
-    if (type !== "notify") return;
 
     for (const msg of msgs) {
-      if (!msg.message || msg.key.fromMe) continue;
+      if (!msg.message) continue;
+
+      // Una persona ha escrito desde el móvil (o WhatsApp Web): se guarda en
+      // el chat y la IA se calla 30 minutos en esa conversación.
+      if (msg.key.fromMe) {
+        if (type === "notify" || type === "append") {
+          await registrarMensajeHumanoDesdeMovil(msg, type);
+        }
+        continue;
+      }
+      if (type !== "notify") continue;
 
       const jid = msg.key.remoteJid;
       if (!jid) continue;
@@ -678,18 +697,66 @@ function attachHandlers(s: WASocket, saveCreds: () => Promise<void>) {
         // Check AI switches
         const globalEnabled = await getAiGlobalEnabled();
         if (!globalEnabled || !conversation.aiEnabled) continue;
+        if (iaEnPausa(conversation.aiPausedUntil)) {
+          console.log(`[Baileys] IA en pausa en ${phone}: ha contestado una persona hace menos de ${MINUTOS_PAUSA_HUMANA} min`);
+          continue;
+        }
 
         // Generate and send AI reply
         const reply = await generateReply(conversation.id, body);
         if (s !== sock) continue; // socket replaced while Claude was thinking
-        await s.sendMessage(jid, { text: reply });
-        await saveMessage(conversation.id, "outbound_ai", reply);
+        // Si una persona ha contestado mientras Claude pensaba, no se envía.
+        const actual = await getConversationByJid(jid);
+        if (actual && (!actual.aiEnabled || iaEnPausa(actual.aiPausedUntil))) {
+          console.log(`[Baileys] Respuesta de la IA descartada en ${phone}: ha contestado una persona`);
+          continue;
+        }
+        const messageId = nuevoIdPropio();
+        await s.sendMessage(jid, { text: reply }, { messageId });
+        await saveMessage(conversation.id, "outbound_ai", reply, messageId);
         await updateConversationPreview(conversation.id, reply, false);
       } catch (err) {
         console.error("[Baileys] Error processing message:", err);
       }
     }
   });
+}
+
+/**
+ * Mensaje escrito por una persona desde el móvil: se guarda en el chat como
+ * «manual» y la IA de esa conversación se calla MINUTOS_PAUSA_HUMANA minutos.
+ */
+async function registrarMensajeHumanoDesdeMovil(msg: any, tipo: string) {
+  const jid: string | null | undefined = msg.key?.remoteJid;
+  const crudo = msg.messageTimestamp;
+  const ts = crudo == null ? null : typeof crudo?.toNumber === "function" ? crudo.toNumber() : Number(crudo);
+  if (
+    !esMensajeHumanoDesdeMovil({
+      fromMe: msg.key?.fromMe,
+      tipo,
+      id: msg.key?.id,
+      jid,
+      timestampSeg: Number.isFinite(ts) ? ts : null,
+      message: msg.message,
+    })
+  ) {
+    return;
+  }
+  try {
+    const conversation = await getConversationByJid(jid!);
+    if (!conversation) return; // solo conversaciones que ya escribió el cliente
+    const texto = textoDelMensaje(msg.message);
+    await pauseConversationAi(conversation.id, MINUTOS_PAUSA_HUMANA);
+    try {
+      await saveMessage(conversation.id, "outbound_manual", texto, msg.key.id ?? undefined);
+    } catch (err: any) {
+      if (err?.code !== "ER_DUP_ENTRY" && err?.cause?.code !== "ER_DUP_ENTRY") throw err;
+    }
+    await updateConversationPreview(conversation.id, texto, false);
+    console.log(`[Baileys] Respuesta manual desde el móvil en ${conversation.phone ?? jid}: IA en pausa ${MINUTOS_PAUSA_HUMANA} min`);
+  } catch (err) {
+    console.error("[Baileys] Error registrando un mensaje manual desde el móvil:", err);
+  }
 }
 
 /**
@@ -714,7 +781,7 @@ export async function sendManualMessage(jid: string, text: string) {
   if (!sock || connectionStatus !== "open") {
     throw new Error("WhatsApp not connected");
   }
-  await sock.sendMessage(jid, { text });
+  await sock.sendMessage(jid, { text }, { messageId: nuevoIdPropio() });
 }
 
 /**
@@ -730,9 +797,9 @@ export async function sendTestMessage(phone: string, text: string, imageUrl?: st
   if (imageUrl) {
     const { readStoredFile } = await import("./storage");
     const imageBuffer = await readStoredFile(imageUrl);
-    await sock.sendMessage(jid, { image: imageBuffer, caption: text });
+    await sock.sendMessage(jid, { image: imageBuffer, caption: text }, { messageId: nuevoIdPropio() });
   } else {
-    await sock.sendMessage(jid, { text });
+    await sock.sendMessage(jid, { text }, { messageId: nuevoIdPropio() });
   }
 }
 
@@ -804,9 +871,9 @@ async function processCampaignQueue() {
         // (not a URL) so it arrives as a photo, not a download link.
         const { readStoredFile } = await import("./storage");
         const imageBuffer = await readStoredFile(recipient.campaignImageUrl);
-        await s.sendMessage(jid, { image: imageBuffer, caption: recipient.campaignMessage });
+        await s.sendMessage(jid, { image: imageBuffer, caption: recipient.campaignMessage }, { messageId: nuevoIdPropio() });
       } else {
-        await s.sendMessage(jid, { text: recipient.campaignMessage });
+        await s.sendMessage(jid, { text: recipient.campaignMessage }, { messageId: nuevoIdPropio() });
       }
       await markRecipientSent(recipient.id, recipient.campaignId);
       console.log(`[Campaign] Sent to ${recipient.phone} (campaign ${recipient.campaignId})`);

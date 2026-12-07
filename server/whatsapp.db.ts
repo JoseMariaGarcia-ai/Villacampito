@@ -125,6 +125,36 @@ export async function setConversationAi(conversationId: number, enabled: boolean
     .where(eq(whatsappConversations.id, conversationId));
 }
 
+/** Una persona ha contestado a mano: la IA se calla `minutos` en esta conversación. */
+export async function pauseConversationAi(conversationId: number, minutos: number) {
+  const db = await getDb();
+  if (!db) return;
+  await db.execute(
+    rawSql`UPDATE whatsappConversations SET aiPausedUntil = DATE_ADD(NOW(), INTERVAL ${minutos} MINUTE) WHERE id = ${conversationId}`
+  );
+}
+
+/** Quita la pausa (al volver a activar la IA a mano desde el panel). */
+export async function clearConversationAiPause(conversationId: number) {
+  const db = await getDb();
+  if (!db) return;
+  await db
+    .update(whatsappConversations)
+    .set({ aiPausedUntil: null })
+    .where(eq(whatsappConversations.id, conversationId));
+}
+
+export async function getConversationByJid(jid: string) {
+  const db = await getDb();
+  if (!db) return null;
+  const rows = await db
+    .select()
+    .from(whatsappConversations)
+    .where(eq(whatsappConversations.jid, jid))
+    .limit(1);
+  return rows[0] ?? null;
+}
+
 /* ── Messages ── */
 
 export async function saveMessage(

@@ -105,6 +105,8 @@ export const whatsappConversations = mysqlTable("whatsappConversations", {
   phone: varchar("phone", { length: 30 }),
   /** Whether AI auto-reply is enabled for this conversation */
   aiEnabled: boolean("aiEnabled").default(true).notNull(),
+  /** La IA no contesta hasta esta hora porque una persona ha respondido a mano */
+  aiPausedUntil: timestamp("aiPausedUntil"),
   /** Number of unread messages */
   unreadCount: int("unreadCount").default(0).notNull(),
   /** Timestamp of the last message in this conversation */

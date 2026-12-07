@@ -111,6 +111,12 @@ async function runMigrations() {
     } catch (err: any) {
       if (err?.code !== "ER_DUP_FIELDNAME") throw err;
     }
+    // Pausa de la IA cuando una persona contesta a mano (30 min).
+    try {
+      await conn.execute("ALTER TABLE `whatsappConversations` ADD COLUMN `aiPausedUntil` TIMESTAMP NULL");
+    } catch (err: any) {
+      if (err?.code !== "ER_DUP_FIELDNAME") throw err;
+    }
     // Baileys signal-key ids can exceed 64 chars once the prefix is added
     // (e.g. "baileys-auth-sender-key-<group>@g.us::<user>@lid::0"), which in
     // strict MySQL makes the INSERT fail and breaks message decryption; and

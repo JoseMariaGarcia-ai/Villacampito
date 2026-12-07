@@ -20,7 +20,10 @@ import {
   getCampaignRecipients,
   setCampaignStatus,
   cancelCampaign,
+  pauseConversationAi,
+  clearConversationAiPause,
 } from "./whatsapp.db";
+import { MINUTOS_PAUSA_HUMANA } from "./pausaHumana";
 import { getAllClients } from "./db";
 import {
   getConnectionStatus,
@@ -92,6 +95,8 @@ export const whatsappRouter = router({
     .input(z.object({ password: z.string(), conversationId: z.number(), enabled: z.boolean() }))
     .mutation(async ({ input }) => {
       await setConversationAi(input.conversationId, input.enabled);
+      // Volver a activar la IA a mano quita también la pausa de los 30 minutos.
+      if (input.enabled) await clearConversationAiPause(input.conversationId);
       return { ok: true };
     }),
 
@@ -113,6 +118,8 @@ export const whatsappRouter = router({
 
       await sendManualMessage(input.jid, input.text);
       await saveMessage(conv.id, "outbound_manual", input.text);
+      // Ha contestado una persona: la IA se calla 30 minutos en esta conversación.
+      await pauseConversationAi(conv.id, MINUTOS_PAUSA_HUMANA);
       return { ok: true };
     }),
 

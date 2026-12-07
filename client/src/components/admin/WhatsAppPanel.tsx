@@ -26,6 +26,15 @@ import CampaignsPanel from "./CampaignsPanel";
 
 type Props = { password: string };
 
+
+/** Hora (HH:MM) hasta la que la IA está en pausa, o null si no lo está. */
+function iaPausadaHasta(pausadaHasta: Date | string | null | undefined): string | null {
+  if (!pausadaHasta) return null;
+  const hasta = new Date(pausadaHasta);
+  if (!(hasta.getTime() > Date.now())) return null;
+  return hasta.toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Madrid" });
+}
+
 export default function WhatsAppPanel({ password }: Props) {
   const [activeTab, setActiveTab] = useState<"chats" | "config" | "campaigns">("chats");
   const [selectedConvId, setSelectedConvId] = useState<number | null>(null);
@@ -315,7 +324,11 @@ export default function WhatsAppPanel({ password }: Props) {
                           {conv.unreadCount}
                         </span>
                       )}
-                      {conv.aiEnabled ? (
+                      {conv.aiEnabled && iaPausadaHasta(conv.aiPausedUntil) ? (
+                        <span title={`IA en pausa hasta las ${iaPausadaHasta(conv.aiPausedUntil)}: ha contestado una persona`}>
+                          <Bot className="w-3 h-3 text-amber-500" />
+                        </span>
+                      ) : conv.aiEnabled ? (
                         <Bot className="w-3 h-3 text-green-500" />
                       ) : (
                         <Bot className="w-3 h-3 text-gray-300" />
@@ -347,6 +360,15 @@ export default function WhatsAppPanel({ password }: Props) {
                   </p>
                   <p className="text-xs text-gray-400">{selectedConv.phone}</p>
                 </div>
+                {selectedConv.aiEnabled && iaPausadaHasta(selectedConv.aiPausedUntil) && (
+                  <button
+                    onClick={() => setConvAi.mutate({ password, conversationId: selectedConv.id, enabled: true })}
+                    className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-full px-2 py-1 hover:bg-amber-100"
+                    title="Has contestado tú: la IA no responde durante 30 minutos. Pulsa para reanudarla ya."
+                  >
+                    IA en pausa hasta las {iaPausadaHasta(selectedConv.aiPausedUntil)} · Reanudar
+                  </button>
+                )}
                 <div className="flex items-center gap-2">
                   <span className="text-xs text-gray-500">IA</span>
                   <Switch
