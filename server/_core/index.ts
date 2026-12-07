@@ -310,6 +310,13 @@ async function startServer() {
 }
 
 runMigrations()
+  .then(async () => {
+    // Tarifas de verano corregidas en la base de conocimiento de la IA.
+    const { corregirTarifasConocimiento } = await import("../whatsapp.db");
+    await corregirTarifasConocimiento().catch((err) =>
+      console.error("[Conocimiento] No se han podido corregir las tarifas:", err)
+    );
+  })
   .then(() => startServer())
   .catch((err) => {
     console.error("[Arranque] El servidor no ha podido arrancar:", err);

@@ -1,6 +1,7 @@
 import { eq, desc, asc, like, and, gte, sql as rawSql } from "drizzle-orm";
 import { getDb } from "./db";
 import { normalizarTelefono } from "./whatsappUtil";
+import { corregirTarifas } from "./tarifasConocimiento";
 import {
   whatsappSessions,
   whatsappConversations,
@@ -309,10 +310,9 @@ Villa de alquiler vacacional situada en El Puerto de Santa María (Cádiz), en l
 - Semana (lunes a lunes): 3.050€
 - Quincenas: consultar
 
-### Agosto (todo el mes)
-- Día entre semana: 450€ (más de 1 día: consultar)
-- Fin de semana 2 días: 1.650€ | 3 días: 2.050€
+### Agosto (solo semanas completas de lunes a lunes; en 2026 desde el lunes 3)
 - Semana (lunes a lunes): 3.500€
+- En agosto NO se alquilan días sueltos ni fines de semana: solo semanas completas de lunes a lunes.
 - Quincenas: consultar
 
 ### 1 — 15 Septiembre
@@ -321,14 +321,15 @@ Villa de alquiler vacacional situada en El Puerto de Santa María (Cádiz), en l
 - Semana (lunes a lunes): 2.050€
 - Quincenas: consultar
 
-### 15 — 30 Septiembre
+### 16 — 30 Septiembre
+(El 15 de septiembre va con el tramo anterior: día entre semana 350€.)
 - Día entre semana: 250€ (más de 1 día: consultar)
 - Fin de semana 2 días: 1.050€ | 3 días: 1.250€
 - Semana (lunes a lunes): 1.550€
 - Quincenas: consultar
 
 ## Tarifas 2027
-Mismas tarifas que 2026 con estas fechas ajustadas: 1 Mayo–13 Junio (como 1 Mayo–11 Junio 2026), 14 Junio–30 Julio (como 12 Junio–3 Agosto 2026), 1–12 Septiembre (como 1–15 Septiembre 2026), 13–30 Septiembre (como 15–30 Septiembre 2026). Enero-Marzo, Abril, Agosto y Octubre-Diciembre son iguales que 2026.
+Mismas tarifas que 2026 con estas fechas ajustadas: 1 Mayo–13 Junio (como 1 Mayo–11 Junio 2026), 14 Junio–1 Agosto (como 12 Junio–3 Agosto 2026; el fin de semana del sábado 31 de julio y domingo 1 de agosto se alquila como fin de semana de 2 días, 1.550€), 1–12 Septiembre (como 1–15 Septiembre 2026), 13–30 Septiembre (como 16–30 Septiembre 2026). Enero-Marzo, Abril y Octubre-Diciembre son iguales que 2026. Agosto 2027: solo semanas completas de lunes a lunes desde el lunes 2 de agosto, 3.500€.
 
 ## Fechas especiales
 Puentes, Navidad, Fin de Año, Festivos, Mundial de Motociclismo, Puro Latino y Feria tienen precios especiales — siempre hay que consultar con el propietario, no dar un precio de las tablas normales para esas fechas.
@@ -398,6 +399,28 @@ export async function getVillaKnowledge(): Promise<string> {
   if (!db) return DEFAULT_KNOWLEDGE;
   const rows = await db.select().from(villaKnowledge).where(eq(villaKnowledge.id, 1)).limit(1);
   return rows[0]?.content ?? DEFAULT_KNOWLEDGE;
+}
+
+/**
+ * Corrige las tarifas de verano en la base de conocimiento guardada (ver
+ * tarifasConocimiento.ts). Solo cambia los trozos que siguen tal cual.
+ */
+export async function corregirTarifasConocimiento() {
+  const db = await getDb();
+  if (!db) return;
+  const rows = await db.select().from(villaKnowledge).where(eq(villaKnowledge.id, 1)).limit(1);
+  const actual = rows[0]?.content;
+  if (!actual) return; // se usa el texto por defecto, que ya está corregido
+  const { texto, aplicados, pendientes } = corregirTarifas(actual);
+  if (aplicados > 0) {
+    await setVillaKnowledge(texto);
+    console.log(`[Conocimiento] Tarifas de verano corregidas (${aplicados} cambio(s))`);
+  }
+  if (pendientes > 0) {
+    console.warn(
+      `[Conocimiento] ${pendientes} tramo(s) de tarifas no estaban como se esperaba: revisa agosto, el 15 de septiembre y el 31 de julio de 2027 en el panel`
+    );
+  }
 }
 
 export async function setVillaKnowledge(content: string) {

@@ -99,7 +99,7 @@ export default function OfferPopup() {
             {/* CTA buttons */}
             <div className="flex gap-3">
               <a
-                href="https://wa.me/34644478741?text=Hola%2C%20me%20interesa%20la%20oferta%20de%20Villa%20Campito"
+                href="https://wa.me/34640723374?text=Hola%2C%20me%20interesa%20la%20oferta%20de%20Villa%20Campito"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="flex-1 flex items-center justify-center gap-2 py-3 bg-green-500 hover:bg-green-600 text-white rounded-xl font-semibold text-sm transition-colors"

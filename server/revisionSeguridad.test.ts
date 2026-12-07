@@ -123,3 +123,27 @@ describe("contexto para Claude", () => {
     expect(prepararHistorialClaude([], "Hola")).toEqual([{ role: "user", content: "Hola" }]);
   });
 });
+
+import { corregirTarifas, REEMPLAZOS_TARIFAS } from "./tarifasConocimiento";
+
+describe("tarifas de verano en la base de conocimiento", () => {
+  const original = REEMPLAZOS_TARIFAS.map(([antes]) => antes).join("\n\n");
+
+  it("corrige agosto, septiembre y julio de 2027", () => {
+    const { texto, aplicados, pendientes } = corregirTarifas(original);
+    expect(aplicados).toBe(4);
+    expect(pendientes).toBe(0);
+    expect(texto).toContain("solo semanas completas de lunes a lunes");
+    expect(texto).not.toContain("1.650€");
+    expect(texto).toContain("### 16 — 30 Septiembre");
+    expect(texto).toContain("sábado 31 de julio");
+  });
+
+  it("es idempotente y no toca un texto editado a mano", () => {
+    const una = corregirTarifas(original).texto;
+    expect(corregirTarifas(una)).toEqual({ texto: una, aplicados: 0, pendientes: 0 });
+    const editado = corregirTarifas("otro texto");
+    expect(editado.aplicados).toBe(0);
+    expect(editado.pendientes).toBe(4);
+  });
+});

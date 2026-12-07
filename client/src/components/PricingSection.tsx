@@ -202,12 +202,9 @@ const PRICING_DATA_2026 = [
     ],
   },
   {
-    period: "Agosto",
+    period: "Agosto (desde el lunes 3)",
     rows: [
-      { type: "Día entre semana", price: "450€", note: "Más de 1 día: consultar" },
-      { type: "Fin de semana (2 días)", price: "1.650€", note: "" },
-      { type: "Fin de semana (3 días)", price: "2.050€", note: "" },
-      { type: "Semana (lunes a lunes)", price: "3.500€", note: "" },
+      { type: "Semana (lunes a lunes)", price: "3.500€", note: "Solo semanas completas" },
       { type: "Quincenas", price: "Consultar", note: "" },
     ],
   },
@@ -222,7 +219,7 @@ const PRICING_DATA_2026 = [
     ],
   },
   {
-    period: "15 — 30 Septiembre",
+    period: "16 — 30 Septiembre",
     rows: [
       { type: "Día entre semana", price: "250€", note: "Más de 1 día: consultar" },
       { type: "Fin de semana (2 días)", price: "1.050€", note: "" },
@@ -282,7 +279,7 @@ const PRICING_DATA_2027 = [
     ],
   },
   {
-    period: "14 Junio — 30 Julio",
+    period: "14 Junio — 1 Agosto",
     rows: [
       { type: "Día entre semana", price: "450€", note: "Más de 1 día: consultar" },
       { type: "Fin de semana (2 días)", price: "1.550€", note: "" },
@@ -292,12 +289,9 @@ const PRICING_DATA_2027 = [
     ],
   },
   {
-    period: "Agosto",
+    period: "Agosto (desde el lunes 2)",
     rows: [
-      { type: "Día entre semana", price: "450€", note: "Más de 1 día: consultar" },
-      { type: "Fin de semana (2 días)", price: "1.650€", note: "" },
-      { type: "Fin de semana (3 días)", price: "2.050€", note: "" },
-      { type: "Semana (lunes a lunes)", price: "3.500€", note: "" },
+      { type: "Semana (lunes a lunes)", price: "3.500€", note: "Solo semanas completas" },
       { type: "Quincenas", price: "Consultar", note: "" },
     ],
   },
