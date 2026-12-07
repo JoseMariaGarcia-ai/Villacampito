@@ -1,4 +1,4 @@
-import { useState, useMemo, useCallback, useRef } from "react";
+import { useState, useMemo, useCallback, useRef, useEffect } from "react";
 import { trpc } from "@/lib/trpc";
 import {
   ChevronLeft, ChevronRight, Lock, Plus, Trash2, LogOut, Calendar,
@@ -69,9 +69,12 @@ function AdminCalendar({
   const handleApply = () => {
     const dates = Array.from(selected);
     if (dates.length === 0) return;
+    // Solo se ve el resultado de la última acción.
     if (mode === "add") {
+      removeMutation.reset();
       addMutation.mutate({ password, dates });
     } else {
+      addMutation.reset();
       removeMutation.mutate({ password, dates });
     }
   };
@@ -100,11 +103,11 @@ function AdminCalendar({
       </div>
 
       <div className="flex items-center justify-between mb-4">
-        <button onClick={prevMonth} className="p-2 hover:bg-gray-100 rounded-lg transition-colors">
+        <button onClick={prevMonth} aria-label="Mes anterior" className="p-2 hover:bg-gray-100 rounded-lg transition-colors">
           <ChevronLeft className="w-5 h-5 text-gray-600" />
         </button>
         <h3 className="text-lg font-semibold text-gray-800">{MONTHS_ES[month]} {year}</h3>
-        <button onClick={nextMonth} className="p-2 hover:bg-gray-100 rounded-lg transition-colors">
+        <button onClick={nextMonth} aria-label="Mes siguiente" className="p-2 hover:bg-gray-100 rounded-lg transition-colors">
           <ChevronRight className="w-5 h-5 text-gray-600" />
         </button>
       </div>
@@ -190,7 +193,16 @@ function ClientsManager({ password }: { password: string }) {
 
   const utils = trpc.useUtils();
 
-  const { data, isLoading } = trpc.clients.getAll.useQuery({ password, search });
+  // Se busca 300 ms después de dejar de escribir, sin vaciar la lista entretanto.
+  const [busqueda, setBusqueda] = useState("");
+  useEffect(() => {
+    const t = setTimeout(() => setBusqueda(search), 300);
+    return () => clearTimeout(t);
+  }, [search]);
+  const { data, isLoading } = trpc.clients.getAll.useQuery(
+    { password, search: busqueda },
+    { placeholderData: (anterior) => anterior }
+  );
 
   const createMutation = trpc.clients.create.useMutation({
     onSuccess: () => {
@@ -236,6 +248,9 @@ function ClientsManager({ password }: { password: string }) {
           Añadir
         </button>
       </form>
+      {createMutation.isError && (
+        <p className="-mt-4 text-sm text-red-600">{createMutation.error.message}</p>
+      )}
 
       <div className="relative">
         <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -261,8 +276,13 @@ function ClientsManager({ password }: { password: string }) {
                 <p className="text-xs text-gray-500">{client.phone}</p>
               </div>
               <button
-                onClick={() => deleteMutation.mutate({ password, id: client.id })}
+                onClick={() => {
+                  if (window.confirm(`¿Eliminar a ${client.name} de la lista de clientes?`)) {
+                    deleteMutation.mutate({ password, id: client.id });
+                  }
+                }}
                 disabled={deleteMutation.isPending}
+                aria-label={`Eliminar a ${client.name}`}
                 className="p-2 rounded-lg text-gray-400 hover:bg-red-50 hover:text-red-500 transition-colors"
               >
                 <Trash2 className="w-4 h-4" />
@@ -324,7 +344,12 @@ function OffersManager({ password }: { password: string }) {
     },
   });
 
+  // Cada subida lleva un número: si se quita la imagen o se cierra el
+  // formulario mientras sube, su respuesta ya no se aplica.
+  const subidaActual = useRef(0);
+
   const resetForm = () => {
+    subidaActual.current++;
     setShowForm(false);
     setEditingId(null);
     setTitle("");
@@ -348,6 +373,7 @@ function OffersManager({ password }: { password: string }) {
     const file = e.target.files?.[0];
     if (!file) return;
 
+    const miSubida = ++subidaActual.current;
     // Show preview immediately
     const previewUrl = URL.createObjectURL(file);
     setImagePreview(previewUrl);
@@ -363,21 +389,24 @@ function OffersManager({ password }: { password: string }) {
         body: formData,
       });
 
-      if (!response.ok) throw new Error("Upload failed");
-
-      const { url } = await response.json();
-      setImageUrl(url);
+      const cuerpo = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(cuerpo?.error || "Error al subir la imagen");
+      if (miSubida !== subidaActual.current) return;
+      setImageUrl(cuerpo.url);
     } catch (err) {
       console.error("Upload error:", err);
+      if (miSubida !== subidaActual.current) return;
       setImagePreview("");
       setImageUrl("");
-      alert("Error al subir la imagen. Inténtalo de nuevo.");
+      alert(`${(err as Error)?.message || "Error al subir la imagen"}. Inténtalo de nuevo.`);
     } finally {
-      setUploading(false);
+      if (miSubida === subidaActual.current) setUploading(false);
     }
   };
 
   const removeImage = () => {
+    subidaActual.current++;
+    setUploading(false);
     setImageUrl("");
     setImagePreview("");
     if (fileInputRef.current) fileInputRef.current.value = "";
@@ -391,7 +420,8 @@ function OffersManager({ password }: { password: string }) {
         id: editingId,
         title,
         description,
-        discount: discount || undefined,
+        // Vacío = quitar el descuento (con undefined se quedaba el anterior).
+        discount: discount.trim() || null,
         imageUrl: imageUrl || null,
       });
     } else {
@@ -501,7 +531,7 @@ function OffersManager({ password }: { password: string }) {
             <h4 className="font-semibold text-gray-800">
               {editingId ? "Editar oferta" : "Nueva oferta"}
             </h4>
-            <button type="button" onClick={resetForm} className="p-1 hover:bg-gray-200 rounded-lg transition-colors">
+            <button type="button" onClick={resetForm} aria-label="Cerrar" className="p-1 hover:bg-gray-200 rounded-lg transition-colors">
               <X className="w-4 h-4 text-gray-500" />
             </button>
           </div>
@@ -557,6 +587,7 @@ function OffersManager({ password }: { password: string }) {
                   <button
                     type="button"
                     onClick={removeImage}
+                    aria-label="Quitar imagen"
                     className="absolute top-2 right-2 p-1.5 bg-white/90 hover:bg-white rounded-full shadow-sm transition-colors"
                   >
                     <X className="w-3.5 h-3.5 text-gray-600" />
@@ -702,10 +733,10 @@ export default function Admin() {
 
       {/* Tab navigation */}
       <div className="bg-white border-b border-gray-200 px-4">
-        <div className="max-w-3xl mx-auto flex gap-1">
+        <div className="max-w-3xl mx-auto flex gap-1 overflow-x-auto">
           <button
             onClick={() => setActiveTab("calendar")}
-            className={`px-4 py-3 text-sm font-medium border-b-2 transition-colors ${
+            className={`shrink-0 whitespace-nowrap px-4 py-3 text-sm font-medium border-b-2 transition-colors ${
               activeTab === "calendar"
                 ? "border-[oklch(0.28_0.07_245)] text-[oklch(0.28_0.07_245)]"
                 : "border-transparent text-gray-500 hover:text-gray-700"
@@ -717,7 +748,7 @@ export default function Admin() {
           </button>
           <button
             onClick={() => setActiveTab("offers")}
-            className={`px-4 py-3 text-sm font-medium border-b-2 transition-colors ${
+            className={`shrink-0 whitespace-nowrap px-4 py-3 text-sm font-medium border-b-2 transition-colors ${
               activeTab === "offers"
                 ? "border-[oklch(0.28_0.07_245)] text-[oklch(0.28_0.07_245)]"
                 : "border-transparent text-gray-500 hover:text-gray-700"
@@ -729,7 +760,7 @@ export default function Admin() {
           </button>
           <button
             onClick={() => setActiveTab("clients")}
-            className={`px-4 py-3 text-sm font-medium border-b-2 transition-colors ${
+            className={`shrink-0 whitespace-nowrap px-4 py-3 text-sm font-medium border-b-2 transition-colors ${
               activeTab === "clients"
                 ? "border-[oklch(0.28_0.07_245)] text-[oklch(0.28_0.07_245)]"
                 : "border-transparent text-gray-500 hover:text-gray-700"
@@ -741,7 +772,7 @@ export default function Admin() {
           </button>
           <button
             onClick={() => setActiveTab("whatsapp")}
-            className={`px-4 py-3 text-sm font-medium border-b-2 transition-colors ${
+            className={`shrink-0 whitespace-nowrap px-4 py-3 text-sm font-medium border-b-2 transition-colors ${
               activeTab === "whatsapp"
                 ? "border-green-600 text-green-600"
                 : "border-transparent text-gray-500 hover:text-gray-700"

@@ -5,7 +5,7 @@
  * Clean grid, zoom on hover, click to expand.
  */
 
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { X, ChevronLeft, ChevronRight, Camera } from "lucide-react";
 import { ALL_EXTERIOR, ALL_INTERIOR } from "@/lib/photoUrls";
@@ -27,6 +27,16 @@ export default function GallerySection() {
 
   const openLightbox = (idx: number) => setLightboxIdx(idx);
   const closeLightbox = () => setLightboxIdx(null);
+
+  // Escape cierra el visor.
+  useEffect(() => {
+    if (lightboxIdx === null) return;
+    const alPulsar = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setLightboxIdx(null);
+    };
+    window.addEventListener("keydown", alPulsar);
+    return () => window.removeEventListener("keydown", alPulsar);
+  }, [lightboxIdx]);
   const prevImage = () =>
     setLightboxIdx((prev) =>
       prev !== null ? (prev - 1 + filtered.length) % filtered.length : null

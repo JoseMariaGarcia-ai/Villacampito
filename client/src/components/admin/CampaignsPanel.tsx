@@ -117,16 +117,19 @@ export default function CampaignsPanel({ password }: Props) {
   };
 
   const selectAllVisible = () => {
+    // Añade los visibles a los ya elegidos (no los sustituye).
     const visible = clients.data?.clients ?? [];
-    setSelectedIds(new Set(visible.map((c) => c.id)));
+    setSelectedIds((prev) => new Set([...Array.from(prev), ...visible.map((c) => c.id)]));
   };
 
   const handleCreate = () => {
     if (!message.trim() || selectedIds.size === 0) return;
+    // Puede haber elegidos que la búsqueda no enseña: se dice cuántos son.
+    if (!window.confirm(`Se enviará la campaña a ${selectedIds.size} cliente(s). ¿Continuar?`)) return;
     create.mutate({
       password,
       message: message.trim(),
-      clientIds: [...selectedIds],
+      clientIds: Array.from(selectedIds),
       imageUrl: imageUrl || undefined,
     });
   };

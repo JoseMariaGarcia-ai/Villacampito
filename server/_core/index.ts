@@ -5,19 +5,46 @@ import net from "net";
 import { createExpressMiddleware } from "@trpc/server/adapters/express";
 import { appRouter } from "../routers";
 import { createContext } from "./context";
-import { ENV } from "./env";
+import { comprobarAccesoAdmin, estadoContrasenaAdmin } from "./adminAuth";
+import { silenciarRegistrosDeClaves } from "./registrosSeguros";
 import { serveStatic, setupVite } from "./vite";
 import { storagePut, UPLOADS_DIR } from "../storage";
 import { startBaileys, startCampaignProcessor } from "../baileys.service";
 import multer from "multer";
 import mysql, { type Connection } from "mysql2/promise";
 
+// La librería de cifrado de WhatsApp escribe en consola las claves de cada
+// sesión (incluidas las privadas): no deben acabar en los registros.
+silenciarRegistrosDeClaves();
+
+process.on("unhandledRejection", (err) => {
+  console.error("[Proceso] Promesa rechazada sin capturar:", err);
+});
+process.on("uncaughtException", (err) => {
+  console.error("[Proceso] Excepción sin capturar, se reinicia:", err);
+  process.exit(1);
+});
+
+async function conectarConReintentos(url: string): Promise<Connection> {
+  let ultimo: unknown;
+  for (let intento = 1; intento <= 6; intento++) {
+    try {
+      return await mysql.createConnection(url);
+    } catch (err) {
+      ultimo = err;
+      console.error(`[DB] No se pudo conectar (intento ${intento}/6):`, (err as Error)?.message ?? err);
+      await new Promise((r) => setTimeout(r, 5_000));
+    }
+  }
+  throw ultimo;
+}
+
 async function runMigrations() {
   if (!process.env.DATABASE_URL) return;
   let conn: Connection | null = null;
   try {
     console.log("[DB] Running migrations...");
-    conn = await mysql.createConnection(process.env.DATABASE_URL);
+    conn = await conectarConReintentos(process.env.DATABASE_URL);
     const stmts = [
       `CREATE TABLE IF NOT EXISTS \`whatsappSessions\` (
         \`id\` VARCHAR(64) NOT NULL PRIMARY KEY,
@@ -125,9 +152,12 @@ async function runMigrations() {
     await conn.execute("ALTER TABLE `whatsappSessions` MODIFY `data` MEDIUMTEXT NOT NULL");
     console.log("[DB] Migrations complete.");
   } catch (err) {
+    // Sin el esquema completo el panel solo daría errores: mejor salir con
+    // error para que Railway reinicie el servicio.
     console.error("[DB] Migration error:", err);
+    throw err;
   } finally {
-    await conn?.end();
+    await conn?.end().catch(() => undefined);
   }
 }
 
@@ -153,28 +183,57 @@ async function findAvailablePort(startPort: number = 3000): Promise<number> {
 async function startServer() {
   const app = express();
   const server = createServer(app);
-  // Configure body parser with larger size limit for file uploads
-  app.use(express.json({ limit: "50mb" }));
-  app.use(express.urlencoded({ limit: "50mb", extended: true }));
+  // Railway pone un proxy delante: la IP real del visitante es la que añade él.
+  app.set("trust proxy", 1);
+  app.disable("x-powered-by");
+  app.use((_req, res, next) => {
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("X-Frame-Options", "SAMEORIGIN");
+    res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+    next();
+  });
+  app.use(express.json({ limit: "1mb" }));
+  app.use(express.urlencoded({ limit: "1mb", extended: true }));
 
   // Serve locally-stored uploads (offer images, etc.)
   app.use("/uploads", express.static(UPLOADS_DIR));
 
+  if (estadoContrasenaAdmin() !== "ok") {
+    console.error(
+      "[Admin] El panel /admin está BLOQUEADO: falta la variable ADMIN_PASSWORD o tiene la contraseña antigua, que era pública."
+    );
+  }
+
+  // La contraseña se comprueba ANTES de recibir el fichero.
+  const exigirAdminSubida: express.RequestHandler = (req, res, next) => {
+    const r = comprobarAccesoAdmin(req.headers["x-admin-password"], req.ip);
+    if (!r.ok) {
+      res.status(r.codigo === "TOO_MANY_REQUESTS" ? 429 : 401).json({ error: r.mensaje });
+      return;
+    }
+    next();
+  };
+  const EXTENSION_POR_TIPO: Record<string, string> = {
+    "image/jpeg": "jpg",
+    "image/png": "png",
+    "image/webp": "webp",
+    "image/gif": "gif",
+  };
+  const upload = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: 10 * 1024 * 1024, files: 1 },
+    fileFilter: (_req, file, cb) => cb(null, file.mimetype in EXTENSION_POR_TIPO),
+  });
+
   // Image upload endpoint for offers
-  const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
-  app.post("/api/upload/offer-image", upload.single("image"), async (req, res) => {
+  app.post("/api/upload/offer-image", exigirAdminSubida, upload.single("image"), async (req, res) => {
     try {
-      const adminPassword = req.headers["x-admin-password"] as string;
-      if (adminPassword !== ENV.adminPassword) {
-        res.status(401).json({ error: "Unauthorized" });
-        return;
-      }
       if (!req.file) {
-        res.status(400).json({ error: "No file provided" });
+        res.status(400).json({ error: "Falta la imagen (JPG, PNG, WEBP o GIF)" });
         return;
       }
       const suffix = Math.random().toString(36).substring(2, 10);
-      const ext = req.file.originalname.split(".").pop() || "jpg";
+      const ext = EXTENSION_POR_TIPO[req.file.mimetype];
       const key = `offers/offer-${Date.now()}-${suffix}.${ext}`;
       const { url } = await storagePut(key, req.file.buffer, req.file.mimetype);
       res.json({ url });
@@ -185,19 +244,14 @@ async function startServer() {
   });
 
   // Image upload endpoint for WhatsApp bulk campaigns
-  app.post("/api/upload/campaign-image", upload.single("image"), async (req, res) => {
+  app.post("/api/upload/campaign-image", exigirAdminSubida, upload.single("image"), async (req, res) => {
     try {
-      const adminPassword = req.headers["x-admin-password"] as string;
-      if (adminPassword !== ENV.adminPassword) {
-        res.status(401).json({ error: "Unauthorized" });
-        return;
-      }
       if (!req.file) {
-        res.status(400).json({ error: "No file provided" });
+        res.status(400).json({ error: "Falta la imagen (JPG, PNG, WEBP o GIF)" });
         return;
       }
       const suffix = Math.random().toString(36).substring(2, 10);
-      const ext = req.file.originalname.split(".").pop() || "jpg";
+      const ext = EXTENSION_POR_TIPO[req.file.mimetype];
       const key = `campaigns/campaign-${Date.now()}-${suffix}.${ext}`;
       const { url } = await storagePut(key, req.file.buffer, req.file.mimetype);
       res.json({ url });
@@ -213,8 +267,23 @@ async function startServer() {
     createExpressMiddleware({
       router: appRouter,
       createContext,
+      // El panel manda las consultas por POST para que la contraseña no vaya en la URL.
+      allowMethodOverride: true,
     })
   );
+  // Un fichero subido o una ruta de la API que no existe es un 404, no la web.
+  app.use(["/api", "/uploads"], (_req, res) => {
+    res.status(404).json({ error: "No encontrado" });
+  });
+  // Errores de Express (p. ej. imagen de más de 10 MB): respuesta JSON.
+  app.use(((err, _req, res, next) => {
+    if (res.headersSent) return next(err);
+    const demasiadoGrande = err?.code === "LIMIT_FILE_SIZE" || err?.type === "entity.too.large";
+    if (!demasiadoGrande) console.error("[HTTP] Error:", err);
+    res
+      .status(demasiadoGrande ? 413 : 500)
+      .json({ error: demasiadoGrande ? "El fichero es demasiado grande (máx. 10 MB)" : "Error del servidor" });
+  }) as express.ErrorRequestHandler);
   // development mode uses Vite, production mode uses static files
   if (process.env.NODE_ENV === "development") {
     await setupVite(app, server);
@@ -223,7 +292,8 @@ async function startServer() {
   }
 
   const preferredPort = parseInt(process.env.PORT || "3000");
-  const port = await findAvailablePort(preferredPort);
+  // En producción hay que escuchar justo en PORT: es el que enruta Railway.
+  const port = process.env.NODE_ENV === "production" ? preferredPort : await findAvailablePort(preferredPort);
 
   if (port !== preferredPort) {
     console.log(`Port ${preferredPort} is busy, using port ${port} instead`);
@@ -239,4 +309,9 @@ async function startServer() {
   });
 }
 
-runMigrations().then(() => startServer()).catch(console.error);
+runMigrations()
+  .then(() => startServer())
+  .catch((err) => {
+    console.error("[Arranque] El servidor no ha podido arrancar:", err);
+    process.exit(1);
+  });

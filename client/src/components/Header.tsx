@@ -57,20 +57,20 @@ export default function Header() {
             scrolled ? "text-[oklch(0.28_0.07_245)]" : "text-white"
           }`}>
             <MapPin className="w-5 h-5" strokeWidth={2.5} />
-            <span className="font-heading text-lg font-bold tracking-tight">
+            <span className="font-heading text-lg font-bold tracking-tight whitespace-nowrap">
               Villa Campito
             </span>
           </div>
         </a>
 
         {/* Desktop Nav */}
-        <nav className="hidden lg:flex items-center gap-8">
+        <nav className="hidden lg:flex items-center gap-5 xl:gap-8">
           {NAV_ITEMS.map((item) => (
             <a
               key={item.href}
               href={item.href}
               onClick={(e) => { e.preventDefault(); handleNavClick(item.href); }}
-              className={`relative text-sm font-medium tracking-wide uppercase transition-colors duration-300 group ${
+              className={`relative whitespace-nowrap text-sm font-medium tracking-wide uppercase transition-colors duration-300 group ${
                 scrolled
                   ? "text-[oklch(0.28_0.07_245)] hover:text-[oklch(0.72_0.15_60)]"
                   : "text-white/90 hover:text-white"

@@ -111,9 +111,8 @@ nano .env
 
 Rellena al menos:
 
-- `ADMIN_PASSWORD` — contraseña del panel `/admin`. Si quieres que funcione
-  **idéntico a la versión de Manus**, usa la misma que ya tenías
-  (`Villacampito2023` por defecto, o la que hayas cambiado).
+- `ADMIN_PASSWORD` — contraseña del panel `/admin`, larga y aleatoria. No hay
+  contraseña por defecto: sin ella el panel queda bloqueado.
 - `DB_PASSWORD` y `DB_ROOT_PASSWORD` — genera valores aleatorios:
   ```bash
   openssl rand -hex 16

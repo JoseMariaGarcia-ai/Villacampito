@@ -20,6 +20,7 @@ export async function getDb() {
 
 import { occupiedDates } from "../drizzle/schema";
 import { asc } from "drizzle-orm";
+import { normalizarTelefono } from "./whatsappUtil";
 
 export async function getAllOccupiedDates(): Promise<string[]> {
   const db = await getDb();
@@ -34,8 +35,9 @@ export async function addOccupiedDates(dates: string[]): Promise<number> {
   let added = 0;
   for (const date of dates) {
     try {
-      await db.insert(occupiedDates).values({ date }).onDuplicateKeyUpdate({ set: { date } });
-      added++;
+      const r = await db.insert(occupiedDates).values({ date }).onDuplicateKeyUpdate({ set: { date } });
+      // affectedRows = 1 si es nueva; 0 o 2 si ya estaba.
+      if ((r[0] as any)?.affectedRows === 1) added++;
     } catch (e) {
       console.warn(`[DB] Could not add date ${date}:`, e);
     }
@@ -91,13 +93,13 @@ export async function createOffer(data: { title: string; description: string; di
   return rows[0] ?? null;
 }
 
-export async function updateOffer(id: number, data: { title?: string; description?: string; discount?: string; imageUrl?: string | null }) {
+export async function updateOffer(id: number, data: { title?: string; description?: string; discount?: string | null; imageUrl?: string | null }) {
   const db = await getDb();
   if (!db) return null;
   const updateSet: Record<string, unknown> = {};
   if (data.title !== undefined) updateSet.title = data.title;
   if (data.description !== undefined) updateSet.description = data.description;
-  if (data.discount !== undefined) updateSet.discount = data.discount;
+  if (data.discount !== undefined) updateSet.discount = data.discount?.trim() ? data.discount.trim() : null;
   if (data.imageUrl !== undefined) updateSet.imageUrl = data.imageUrl;
   if (Object.keys(updateSet).length > 0) {
     await db.update(offers).set(updateSet).where(eq(offers.id, id));
@@ -109,11 +111,15 @@ export async function updateOffer(id: number, data: { title?: string; descriptio
 export async function toggleOfferActive(id: number, active: boolean) {
   const db = await getDb();
   if (!db) return null;
-  // If activating, deactivate all others first
-  if (active) {
-    await db.update(offers).set({ active: false }).where(eq(offers.active, true));
-  }
-  await db.update(offers).set({ active }).where(eq(offers.id, id));
+  const existe = await db.select({ id: offers.id }).from(offers).where(eq(offers.id, id)).limit(1);
+  if (!existe[0]) return null; // borrada en otra pestaña: no se desactiva la que estaba activa
+  // Solo una oferta activa a la vez: las dos escrituras juntas.
+  await db.transaction(async (tx) => {
+    if (active) {
+      await tx.update(offers).set({ active: false }).where(eq(offers.active, true));
+    }
+    await tx.update(offers).set({ active }).where(eq(offers.id, id));
+  });
   const rows = await db.select().from(offers).where(eq(offers.id, id)).limit(1);
   return rows[0] ?? null;
 }
@@ -145,7 +151,9 @@ export async function getAllClients(search?: string) {
 export async function createClient(data: { name: string; phone: string }) {
   const db = await getDb();
   if (!db) return null;
-  const result = await db.insert(clients).values({ name: data.name, phone: data.phone });
+  // Siempre en formato internacional (34XXXXXXXXX), el que usan las campañas.
+  const phone = normalizarTelefono(data.phone) ?? data.phone.trim();
+  const result = await db.insert(clients).values({ name: data.name, phone });
   const id = (result[0] as any).insertId;
   const rows = await db.select().from(clients).where(eq(clients.id, id)).limit(1);
   return rows[0] ?? null;
@@ -158,9 +166,10 @@ export async function createClient(data: { name: string; phone: string }) {
 export async function createClientIfNotExists(data: { name: string; phone: string }) {
   const db = await getDb();
   if (!db) return null;
-  const existing = await db.select().from(clients).where(eq(clients.phone, data.phone)).limit(1);
+  const phone = normalizarTelefono(data.phone) ?? data.phone.trim();
+  const existing = await db.select().from(clients).where(eq(clients.phone, phone)).limit(1);
   if (existing.length > 0) return existing[0];
-  return createClient(data);
+  return createClient({ ...data, phone });
 }
 
 export async function deleteClient(id: number) {

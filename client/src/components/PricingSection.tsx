@@ -47,7 +47,7 @@ function Calendar() {
   const [month, setMonth] = useState(now.getMonth() + 1);
   const [year, setYear] = useState(now.getFullYear());
 
-  const { data, isLoading } = trpc.calendar.getOccupiedDates.useQuery();
+  const { data, isLoading, isError } = trpc.calendar.getOccupiedDates.useQuery();
   const occupiedSet = useMemo(() => new Set(data?.dates ?? []), [data]);
 
   const days = getMonthDays(year, month, occupiedSet);
@@ -56,6 +56,15 @@ function Calendar() {
     return (
       <div className="bg-white border border-[oklch(0.9_0.005_250)] p-5 sm:p-6 flex items-center justify-center min-h-[300px]">
         <Loader2 className="w-6 h-6 animate-spin text-[oklch(0.5_0.01_250)]" />
+      </div>
+    );
+  }
+
+  // Sin datos no se puede decir que los días estén libres.
+  if (isError) {
+    return (
+      <div className="bg-white border border-[oklch(0.9_0.005_250)] p-5 sm:p-6 flex items-center justify-center min-h-[300px] text-center text-sm text-[oklch(0.4_0.01_250)]">
+        No se ha podido cargar la disponibilidad. Consúltanos por WhatsApp en el 640 723 374.
       </div>
     );
   }
@@ -391,6 +400,11 @@ function PricingAccordion({ block, index }: { block: typeof PRICING_DATA_2026[0]
                       <tr key={row.type} className="border-b border-[oklch(0.95_0.005_250)] last:border-0 hover:bg-[oklch(0.98_0.003_80)] transition-colors">
                         <td className="px-5 py-3 text-[oklch(0.28_0.07_245)] font-medium text-sm">
                           {row.type}
+                          {row.note && (
+                            <span className="block sm:hidden text-xs font-normal text-[oklch(0.5_0.01_250)] mt-0.5">
+                              {row.note}
+                            </span>
+                          )}
                         </td>
                         <td className="px-5 py-3 text-right font-bold text-[oklch(0.28_0.07_245)] text-sm">
                           {row.price}
@@ -413,7 +427,13 @@ function PricingAccordion({ block, index }: { block: typeof PRICING_DATA_2026[0]
 
 /* ─── Main Component ─── */
 export default function PricingSection() {
-  const [year, setYear] = useState(2026);
+  // El año en curso (o el último con tarifas publicadas).
+  const [year, setYear] = useState(() => {
+    const actual = new Date().getFullYear();
+    if (PRICING_BY_YEAR[actual]) return actual;
+    const anios = Object.keys(PRICING_BY_YEAR).map(Number).sort((a, b) => a - b);
+    return anios.find((a) => a > actual) ?? anios[anios.length - 1];
+  });
   const pricingData = PRICING_BY_YEAR[year];
 
   return (

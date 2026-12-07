@@ -10,8 +10,22 @@ import { MapPin, Clock, MessageCircle, CheckCircle } from "lucide-react";
 
 const WHATSAPP_NUMBER = "34640723374";
 
+/** «AAAA-MM-DD» del calendario → «dd/mm/aaaa». */
+function fechaLegible(iso: string): string {
+  const [a, m, d] = iso.split("-");
+  return a && m && d ? `${d}/${m}/${a}` : iso;
+}
+
+/** Hoy en la hora del navegador, en «AAAA-MM-DD». */
+function hoyIso(): string {
+  const h = new Date();
+  return `${h.getFullYear()}-${String(h.getMonth() + 1).padStart(2, "0")}-${String(h.getDate()).padStart(2, "0")}`;
+}
+
 export default function ContactSection() {
   const [submitted, setSubmitted] = useState(false);
+  const [enlaceWhatsapp, setEnlaceWhatsapp] = useState(`https://wa.me/${WHATSAPP_NUMBER}`);
+  const [errorFechas, setErrorFechas] = useState("");
   const [formData, setFormData] = useState({
     nombre: "",
     personas: "",
@@ -22,10 +36,21 @@ export default function ContactSection() {
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => {
     setFormData({ ...formData, [e.target.name]: e.target.value });
+    setErrorFechas("");
   };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+
+    const hoy = hoyIso();
+    if (formData.llegada && formData.llegada < hoy) {
+      setErrorFechas("La fecha de llegada ya ha pasado.");
+      return;
+    }
+    if (formData.llegada && formData.salida && formData.salida <= formData.llegada) {
+      setErrorFechas("La fecha de salida tiene que ser posterior a la de llegada.");
+      return;
+    }
 
     // Build WhatsApp message
     const lines = [
@@ -33,8 +58,8 @@ export default function ContactSection() {
       ``,
       `👤 *Nombre:* ${formData.nombre}`,
       `👥 *Personas:* ${formData.personas || "No indicado"}`,
-      `📅 *Llegada:* ${formData.llegada || "No indicada"}`,
-      `📅 *Salida:* ${formData.salida || "No indicada"}`,
+      `📅 *Llegada:* ${formData.llegada ? fechaLegible(formData.llegada) : "No indicada"}`,
+      `📅 *Salida:* ${formData.salida ? fechaLegible(formData.salida) : "No indicada"}`,
     ];
 
     if (formData.comentarios.trim()) {
@@ -44,6 +69,8 @@ export default function ContactSection() {
     const message = encodeURIComponent(lines.join("\n"));
     const url = `https://wa.me/${WHATSAPP_NUMBER}?text=${message}`;
 
+    // Si el navegador bloquea la ventana, el botón de abajo abre el mismo mensaje.
+    setEnlaceWhatsapp(url);
     window.open(url, "_blank");
     setSubmitted(true);
   };
@@ -87,7 +114,7 @@ export default function ContactSection() {
                 </p>
                 <div className="flex flex-col sm:flex-row gap-3 justify-center">
                   <a
-                    href={`https://wa.me/${WHATSAPP_NUMBER}`}
+                    href={enlaceWhatsapp}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="inline-flex items-center justify-center gap-2 px-6 py-3 bg-[#25D366] text-white font-heading font-semibold text-sm uppercase tracking-wide hover:bg-[#20BD5A] transition-colors"
@@ -115,11 +142,12 @@ export default function ContactSection() {
 
                 <div className="grid sm:grid-cols-2 gap-5">
                   <div>
-                    <label className="block text-xs font-semibold text-[oklch(0.5_0.01_250)] uppercase tracking-wide mb-2">
+                    <label className="block text-xs font-semibold text-[oklch(0.5_0.01_250)] uppercase tracking-wide mb-2" htmlFor="contacto-nombre">
                       Nombre *
                     </label>
                     <input
                       type="text"
+                      id="contacto-nombre"
                       name="nombre"
                       required
                       value={formData.nombre}
@@ -129,10 +157,11 @@ export default function ContactSection() {
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-[oklch(0.5_0.01_250)] uppercase tracking-wide mb-2">
+                    <label className="block text-xs font-semibold text-[oklch(0.5_0.01_250)] uppercase tracking-wide mb-2" htmlFor="contacto-personas">
                       Número de personas
                     </label>
                     <select
+                      id="contacto-personas"
                       name="personas"
                       value={formData.personas}
                       onChange={handleChange}
@@ -143,31 +172,35 @@ export default function ContactSection() {
                       <option value="3-4">3 — 4 personas</option>
                       <option value="5-6">5 — 6 personas</option>
                       <option value="7-8">7 — 8 personas</option>
-                      <option value="9+">9 o más personas</option>
+                      <option value="9+">9 o más personas (máx. 8 para dormir)</option>
                     </select>
                   </div>
                 </div>
 
                 <div className="grid sm:grid-cols-2 gap-5">
                   <div>
-                    <label className="block text-xs font-semibold text-[oklch(0.5_0.01_250)] uppercase tracking-wide mb-2">
+                    <label className="block text-xs font-semibold text-[oklch(0.5_0.01_250)] uppercase tracking-wide mb-2" htmlFor="contacto-llegada">
                       Fecha de llegada
                     </label>
                     <input
                       type="date"
+                      id="contacto-llegada"
                       name="llegada"
+                      min={hoyIso()}
                       value={formData.llegada}
                       onChange={handleChange}
                       className="w-full px-4 py-3 bg-[oklch(0.97_0.005_80)] border border-[oklch(0.9_0.005_250)] text-[oklch(0.28_0.07_245)] text-sm focus:border-[#25D366] focus:outline-none transition-colors"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-[oklch(0.5_0.01_250)] uppercase tracking-wide mb-2">
+                    <label className="block text-xs font-semibold text-[oklch(0.5_0.01_250)] uppercase tracking-wide mb-2" htmlFor="contacto-salida">
                       Fecha de salida
                     </label>
                     <input
                       type="date"
+                      id="contacto-salida"
                       name="salida"
+                      min={formData.llegada || hoyIso()}
                       value={formData.salida}
                       onChange={handleChange}
                       className="w-full px-4 py-3 bg-[oklch(0.97_0.005_80)] border border-[oklch(0.9_0.005_250)] text-[oklch(0.28_0.07_245)] text-sm focus:border-[#25D366] focus:outline-none transition-colors"
@@ -175,12 +208,19 @@ export default function ContactSection() {
                   </div>
                 </div>
 
+                {errorFechas && (
+                  <p className="text-sm text-red-600" role="alert">
+                    {errorFechas}
+                  </p>
+                )}
+
                 <div>
-                  <label className="block text-xs font-semibold text-[oklch(0.5_0.01_250)] uppercase tracking-wide mb-2">
+                  <label className="block text-xs font-semibold text-[oklch(0.5_0.01_250)] uppercase tracking-wide mb-2" htmlFor="contacto-comentarios">
                     Comentarios
                   </label>
                   <textarea
-                    name="comentarios"
+                    id="contacto-comentarios"
+                      name="comentarios"
                     rows={4}
                     value={formData.comentarios}
                     onChange={handleChange}

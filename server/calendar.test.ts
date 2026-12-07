@@ -61,8 +61,8 @@ describe("Calendar admin logic", () => {
   });
 
   it("should verify correct password", () => {
-    const ADMIN_PASSWORD = "Villacampito2023";
-    expect("Villacampito2023").toBe(ADMIN_PASSWORD);
+    const ADMIN_PASSWORD = "contrasena-de-prueba";
+    expect("contrasena-de-prueba").toBe(ADMIN_PASSWORD);
     expect("wrongpassword").not.toBe(ADMIN_PASSWORD);
     expect("villacampito2023").not.toBe(ADMIN_PASSWORD);
     expect("").not.toBe(ADMIN_PASSWORD);

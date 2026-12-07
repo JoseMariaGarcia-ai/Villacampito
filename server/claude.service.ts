@@ -11,9 +11,13 @@ import {
   getMessagesForClaude,
 } from "./whatsapp.db";
 import { getAllOccupiedDates } from "./db";
+import { fechasOcupadasFuturas, hoyEnMadrid, prepararHistorialClaude } from "./whatsappUtil";
 
 const client = new Anthropic({
   apiKey: process.env.ANTHROPIC_API_KEY,
+  // Por WhatsApp una respuesta que tarda minutos ya no sirve.
+  timeout: 45_000,
+  maxRetries: 2,
 });
 
 const MODEL = "claude-sonnet-4-6";
@@ -26,12 +30,14 @@ const CONTEXT_MESSAGES = 20;
  * up-to-date occupied dates when answering booking questions.
  */
 async function buildAvailabilitySection(): Promise<string> {
-  const dates = await getAllOccupiedDates();
+  const hoy = hoyEnMadrid();
+  const cabecera = `## Fecha de hoy\nHoy es ${hoy.texto} (${hoy.iso}), hora de España.`;
+  const dates = fechasOcupadasFuturas(await getAllOccupiedDates(), hoy.iso);
   if (!dates.length) {
-    return "\n\n## Disponibilidad\nActualmente no hay fechas ocupadas registradas.";
+    return `\n\n${cabecera}\n\n## Disponibilidad\nActualmente no hay fechas ocupadas registradas.`;
   }
-  const list = dates.map((d) => `- ${d.date}`).join("\n");
-  return `\n\n## Fechas ocupadas (no disponibles)\n${list}`;
+  const list = dates.map((d) => `- ${d}`).join("\n");
+  return `\n\n${cabecera}\n\n## Fechas ocupadas (no disponibles)\n${list}`;
 }
 
 /**
@@ -51,41 +57,34 @@ export async function generateReply(conversationId: number, incomingText: string
     getMessagesForClaude(conversationId, CONTEXT_MESSAGES),
   ]);
 
-  // Build messages array: history + new incoming message
-  const messages: Anthropic.MessageParam[] = [
-    ...history,
-    { role: "user", content: incomingText },
-  ];
+  // Últimos mensajes de la conversación; el que se contesta ya suele estar
+  // guardado como último mensaje del cliente y no se repite.
+  const messages: Anthropic.MessageParam[] = prepararHistorialClaude(history, incomingText);
+
+  // cache_control lo admite la API aunque los tipos de esta versión del SDK
+  // no lo recojan. Un bloque vacío lo rechaza la API: se quitan.
+  const system = [
+    { type: "text", text: systemPrompt, cache_control: { type: "ephemeral" } },
+    { type: "text", text: knowledge, cache_control: { type: "ephemeral" } },
+    // Availability is NOT cached — it changes when dates are added/removed
+    { type: "text", text: availability },
+  ].filter((b) => b.text && b.text.trim()) as unknown as Anthropic.TextBlockParam[];
 
   const response = await client.messages.create({
     model: MODEL,
     max_tokens: MAX_TOKENS,
-    system: [
-      {
-        type: "text",
-        text: systemPrompt,
-        // @ts-ignore — cache_control is supported but not yet in all SDK typedefs
-        cache_control: { type: "ephemeral" },
-      },
-      {
-        type: "text",
-        text: knowledge,
-        // @ts-ignore
-        cache_control: { type: "ephemeral" },
-      },
-      {
-        type: "text",
-        // Availability is NOT cached — it changes when dates are added/removed
-        text: availability,
-      },
-    ],
+    system,
     messages,
   });
 
-  const block = response.content[0];
-  if (block.type !== "text") {
-    throw new Error("Unexpected response type from Claude");
+  const texto = response.content
+    .filter((b): b is Anthropic.TextBlock => b.type === "text")
+    .map((b) => b.text)
+    .join("\n")
+    .trim();
+  if (!texto) throw new Error(`Claude no ha devuelto texto (stop_reason: ${response.stop_reason})`);
+  if (response.stop_reason === "max_tokens") {
+    console.warn("[Claude] La respuesta se ha cortado por longitud");
   }
-
-  return block.text;
+  return texto;
 }

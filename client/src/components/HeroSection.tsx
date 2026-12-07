@@ -152,7 +152,7 @@ export default function HeroSection() {
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.6, delay: 0.8 }}
-          className="absolute bottom-24 left-0 right-0 container"
+          className="hero-stats pointer-events-none absolute bottom-24 left-0 right-0 container"
         >
           <div className="flex flex-wrap gap-8 sm:gap-12 text-white/80 text-sm justify-center">
             <div>

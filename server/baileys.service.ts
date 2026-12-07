@@ -19,7 +19,10 @@ import {
   deleteAllSessions,
   pauseConversationAi,
   getConversationByJid,
+  getLastInboundMessageId,
+  existsMessageWithWaId,
 } from "./whatsapp.db";
+import { esChatIndividual, telefonoDelChat } from "./whatsappUtil";
 import {
   MINUTOS_PAUSA_HUMANA,
   iaEnPausa,
@@ -484,6 +487,11 @@ async function doStart(): Promise<WASocket | null> {
     connectionStatus = "disconnected";
     statusMessage = `Error al iniciar: ${(err as Error)?.message ?? err}`;
     consecutiveFailures++;
+    // Sin reintento, WhatsApp quedaría caído hasta que alguien abriera el panel.
+    if (gen === startGeneration && !reconnectTimer) {
+      if (hasStoredSession) scheduleSessionReconnect("Error al iniciar");
+      else if (consecutiveFailures < MAX_AUTO_RECONNECT_ATTEMPTS) scheduleReconnect(RECONNECT_DELAY_MS);
+    }
     return null;
   }
 }
@@ -496,7 +504,21 @@ function attachHandlers(s: WASocket, saveCreds: () => Promise<void>) {
     saveCreds().catch((err) => console.error("[Baileys] Failed to persist creds:", err));
   });
 
-  s.ev.on("connection.update", async (update) => {
+  s.ev.on("connection.update", (update) => {
+    // Un error aquí (p. ej. la base de datos caída al borrar la sesión) no
+    // puede quedar sin capturar: tumbaría el proceso entero.
+    manejarConexion(s, update).catch((err) => {
+      console.error("[Baileys] Error procesando connection.update:", err);
+      if (s === sock && connectionStatus !== "open" && !reconnectTimer) {
+        scheduleSessionReconnect("Error al procesar la conexión");
+      }
+    });
+  });
+
+  attachMessageHandler(s);
+}
+
+async function manejarConexion(s: WASocket, update: any) {
     // Events from a socket we already replaced must not touch shared state.
     if (s !== sock) return;
 
@@ -649,77 +671,150 @@ function attachHandlers(s: WASocket, saveCreds: () => Promise<void>) {
         }
       }
     }
-  });
+}
 
-  // Handle incoming messages
-  s.ev.on("messages.upsert", async ({ messages: msgs, type }) => {
+function attachMessageHandler(s: WASocket) {
+  // Handle incoming messages. Cada mensaje se procesa por su cuenta y nunca
+  // deja una promesa rechazada sin capturar.
+  s.ev.on("messages.upsert", ({ messages: msgs, type }) => {
     if (s !== sock) return;
-
     for (const msg of msgs) {
-      if (!msg.message) continue;
-
-      // Una persona ha escrito desde el móvil (o WhatsApp Web): se guarda en
-      // el chat y la IA se calla 30 minutos en esa conversación.
-      if (msg.key.fromMe) {
-        if (type === "notify" || type === "append") {
-          await registrarMensajeHumanoDesdeMovil(msg, type);
-        }
-        continue;
-      }
-      if (type !== "notify") continue;
-
-      const jid = msg.key.remoteJid;
-      if (!jid) continue;
-
-      // Extract text from various message types
-      const body =
-        msg.message.conversation ||
-        msg.message.extendedTextMessage?.text ||
-        msg.message.buttonsResponseMessage?.selectedDisplayText ||
-        msg.message.listResponseMessage?.title ||
-        "";
-
-      if (!body) continue;
-
-      // Derive phone and name
-      const phone = jid.split("@")[0];
-      const pushName = msg.pushName ?? phone;
-
-      try {
-        // Persist conversation + message
-        const conversation = await getOrCreateConversation(jid, pushName, phone);
-        await saveMessage(conversation.id, "inbound", body, msg.key.id ?? undefined);
-        await updateConversationPreview(conversation.id, body, true);
-
-        // Auto-register the sender in the clients directory (skipped if phone already exists)
-        await createClientIfNotExists({ name: pushName, phone });
-
-        // Check AI switches
-        const globalEnabled = await getAiGlobalEnabled();
-        if (!globalEnabled || !conversation.aiEnabled) continue;
-        if (iaEnPausa(conversation.aiPausedUntil)) {
-          console.log(`[Baileys] IA en pausa en ${phone}: ha contestado una persona hace menos de ${MINUTOS_PAUSA_HUMANA} min`);
-          continue;
-        }
-
-        // Generate and send AI reply
-        const reply = await generateReply(conversation.id, body);
-        if (s !== sock) continue; // socket replaced while Claude was thinking
-        // Si una persona ha contestado mientras Claude pensaba, no se envía.
-        const actual = await getConversationByJid(jid);
-        if (actual && (!actual.aiEnabled || iaEnPausa(actual.aiPausedUntil))) {
-          console.log(`[Baileys] Respuesta de la IA descartada en ${phone}: ha contestado una persona`);
-          continue;
-        }
-        const messageId = nuevoIdPropio();
-        await s.sendMessage(jid, { text: reply }, { messageId });
-        await saveMessage(conversation.id, "outbound_ai", reply, messageId);
-        await updateConversationPreview(conversation.id, reply, false);
-      } catch (err) {
-        console.error("[Baileys] Error processing message:", err);
-      }
+      procesarMensaje(msg, type).catch((err) => console.error("[Baileys] Error processing message:", err));
     }
   });
+}
+
+/** Mensajes recibidos durante un corte: se contestan si tienen menos de esto. */
+const RESPONDER_RECIBIDOS_SIN_CONEXION_MS = 30 * 60_000;
+/** Espera antes de contestar, por si el cliente manda varios mensajes seguidos. */
+const ESPERA_AGRUPAR_MS = 4_000;
+/** Si Claude falla, un segundo intento pasado este tiempo. */
+const REINTENTO_CLAUDE_MS = 20_000;
+
+const ETIQUETA_ADJUNTO = /^\[(imagen|vídeo|audio|documento|sticker|ubicación|contacto)\]$/;
+
+function esperar(ms: number) {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+function segundosDelMensaje(msg: any): number | null {
+  const crudo = msg?.messageTimestamp;
+  if (crudo == null) return null;
+  const n = typeof crudo?.toNumber === "function" ? crudo.toNumber() : Number(crudo);
+  return Number.isFinite(n) ? n : null;
+}
+
+function esDuplicado(err: any): boolean {
+  return err?.code === "ER_DUP_ENTRY" || err?.cause?.code === "ER_DUP_ENTRY";
+}
+
+async function procesarMensaje(msg: any, type: string) {
+  if (!msg.message) return;
+
+  // Una persona ha escrito desde el móvil (o WhatsApp Web): se guarda en el
+  // chat y la IA se calla 30 minutos en esa conversación.
+  if (msg.key?.fromMe) {
+    if (type === "notify" || type === "append") await registrarMensajeHumanoDesdeMovil(msg, type);
+    return;
+  }
+
+  const jid: string | undefined = msg.key?.remoteJid;
+  // Solo chats individuales: nunca grupos, estados ni canales.
+  if (!jid || !esChatIndividual(jid)) return;
+
+  // «notify» = en directo; «append» = recibido mientras el servidor estaba
+  // desconectado (despliegue o corte): se atiende si es reciente.
+  if (type !== "notify") {
+    const ts = segundosDelMensaje(msg);
+    if (type !== "append" || !ts || Date.now() - ts * 1000 > RESPONDER_RECIBIDOS_SIN_CONEXION_MS) return;
+  }
+
+  const body = textoDelMensaje(msg.message);
+  if (!body) return;
+
+  const telefono = telefonoDelChat(msg.key);
+  const pushName = msg.pushName || telefono || jid.split("@")[0];
+
+  const conversation = await getOrCreateConversation(jid, pushName, telefono ?? undefined);
+  let mensajeId: number | null;
+  try {
+    mensajeId = await saveMessage(conversation.id, "inbound", body, msg.key.id ?? undefined);
+  } catch (err) {
+    if (esDuplicado(err)) return; // ya recibido y atendido antes
+    throw err;
+  }
+  await updateConversationPreview(conversation.id, body, true);
+
+  // Al directorio de clientes solo con un teléfono de verdad (no el número
+  // interno «@lid» de WhatsApp, que no sirve para las campañas).
+  if (telefono) await createClientIfNotExists({ name: pushName, phone: telefono });
+
+  // Un audio, una foto sin texto…: lo atiende una persona desde el panel.
+  if (ETIQUETA_ADJUNTO.test(body)) return;
+
+  encolarRespuesta(jid, conversation.id, mensajeId, body);
+}
+
+/* Una respuesta de la IA a la vez por conversación. */
+const colaPorChat = new Map<string, Promise<void>>();
+
+function encolarRespuesta(jid: string, conversationId: number, mensajeId: number | null, body: string) {
+  const anterior = colaPorChat.get(jid) ?? Promise.resolve();
+  const siguiente: Promise<void> = anterior
+    .then(() => responderConIA(jid, conversationId, mensajeId, body))
+    .catch((err) => console.error(`[Baileys] La IA no ha podido contestar en ${jid}:`, err))
+    .finally(() => {
+      if (colaPorChat.get(jid) === siguiente) colaPorChat.delete(jid);
+    });
+  colaPorChat.set(jid, siguiente);
+}
+
+/** ¿Sigue siendo este el último mensaje del cliente y puede contestar la IA? */
+async function puedeContestar(jid: string, conversationId: number, mensajeId: number | null): Promise<boolean> {
+  // Si el cliente ha escrito algo después, contesta el turno de ese último
+  // mensaje (Claude ve todos juntos en el historial): una sola respuesta.
+  if (mensajeId != null) {
+    const ultimo = await getLastInboundMessageId(conversationId);
+    if (ultimo != null && ultimo !== mensajeId) return false;
+  }
+  const conv = await getConversationByJid(jid);
+  if (!conv || !conv.aiEnabled || !(await getAiGlobalEnabled())) return false;
+  if (iaEnPausa(conv.aiPausedUntil)) {
+    console.log(`[Baileys] IA en pausa en ${conv.phone ?? jid}: ha contestado una persona hace menos de ${MINUTOS_PAUSA_HUMANA} min`);
+    return false;
+  }
+  return true;
+}
+
+async function responderConIA(jid: string, conversationId: number, mensajeId: number | null, body: string) {
+  await esperar(ESPERA_AGRUPAR_MS);
+  if (!(await puedeContestar(jid, conversationId, mensajeId))) return;
+
+  let reply: string;
+  try {
+    reply = await generateReply(conversationId, body);
+  } catch (err) {
+    console.error(`[Baileys] Claude ha fallado en ${jid}, se reintenta en ${REINTENTO_CLAUDE_MS / 1000} s:`, err);
+    await esperar(REINTENTO_CLAUDE_MS);
+    if (!(await puedeContestar(jid, conversationId, mensajeId))) return;
+    reply = await generateReply(conversationId, body);
+  }
+
+  // Mientras Claude pensaba pudo contestar una persona o escribir otra vez el cliente.
+  if (!(await puedeContestar(jid, conversationId, mensajeId))) {
+    console.log(`[Baileys] Respuesta de la IA descartada en ${jid}: la conversación ha seguido`);
+    return;
+  }
+  // Se envía con la conexión ACTUAL (puede haberse reconectado mientras tanto).
+  const s = sock;
+  if (!s || connectionStatus !== "open") {
+    console.warn(`[Baileys] Respuesta de la IA sin enviar en ${jid}: WhatsApp no está conectado`);
+    return;
+  }
+  const messageId = nuevoIdPropio();
+  await s.sendMessage(jid, { text: reply }, { messageId });
+  await saveMessage(conversationId, "outbound_ai", reply, messageId);
+  await updateConversationPreview(conversationId, reply, false);
 }
 
 /**
@@ -728,29 +823,32 @@ function attachHandlers(s: WASocket, saveCreds: () => Promise<void>) {
  */
 async function registrarMensajeHumanoDesdeMovil(msg: any, tipo: string) {
   const jid: string | null | undefined = msg.key?.remoteJid;
-  const crudo = msg.messageTimestamp;
-  const ts = crudo == null ? null : typeof crudo?.toNumber === "function" ? crudo.toNumber() : Number(crudo);
   if (
     !esMensajeHumanoDesdeMovil({
       fromMe: msg.key?.fromMe,
       tipo,
       id: msg.key?.id,
       jid,
-      timestampSeg: Number.isFinite(ts) ? ts : null,
+      timestampSeg: segundosDelMensaje(msg),
       message: msg.message,
     })
   ) {
     return;
   }
   try {
-    const conversation = await getConversationByJid(jid!);
-    if (!conversation) return; // solo conversaciones que ya escribió el cliente
+    // Tras un reinicio, el eco de un mensaje que mandó el propio programa ya
+    // está guardado con su id: no es de una persona.
+    if (msg.key.id && (await existsMessageWithWaId(msg.key.id))) return;
+    if (!esChatIndividual(jid)) return;
+    const telefono = telefonoDelChat(msg.key);
+    // También si es el dueño quien empieza la conversación con un número nuevo.
+    const conversation = await getOrCreateConversation(jid!, undefined, telefono ?? undefined);
     const texto = textoDelMensaje(msg.message);
     await pauseConversationAi(conversation.id, MINUTOS_PAUSA_HUMANA);
     try {
       await saveMessage(conversation.id, "outbound_manual", texto, msg.key.id ?? undefined);
-    } catch (err: any) {
-      if (err?.code !== "ER_DUP_ENTRY" && err?.cause?.code !== "ER_DUP_ENTRY") throw err;
+    } catch (err) {
+      if (!esDuplicado(err)) throw err;
     }
     await updateConversationPreview(conversation.id, texto, false);
     console.log(`[Baileys] Respuesta manual desde el móvil en ${conversation.phone ?? jid}: IA en pausa ${MINUTOS_PAUSA_HUMANA} min`);
@@ -777,11 +875,13 @@ export function kickstartIfIdle() {
 }
 
 /** Send a manual message from the /admin panel */
-export async function sendManualMessage(jid: string, text: string) {
+export async function sendManualMessage(jid: string, text: string): Promise<string> {
   if (!sock || connectionStatus !== "open") {
-    throw new Error("WhatsApp not connected");
+    throw new Error("WhatsApp no está conectado");
   }
-  await sock.sendMessage(jid, { text }, { messageId: nuevoIdPropio() });
+  const messageId = nuevoIdPropio();
+  await sock.sendMessage(jid, { text }, { messageId });
+  return messageId;
 }
 
 /**
@@ -830,6 +930,9 @@ const CAMPAIGN_TIMEZONE = "Europe/Madrid";
 
 let campaignNextAllowedAt = 0;
 let campaignSentSinceBatch = 0;
+/** Ya enviados pero sin poder apuntarlo en la base de datos: no se reenvían. */
+const enviadosSinApuntar = new Set<number>();
+let ritmoRecuperado = false;
 let campaignProcessorStarted = false;
 let campaignTickRunning = false;
 
@@ -850,13 +953,32 @@ async function processCampaignQueue() {
   if (campaignTickRunning) return;
   campaignTickRunning = true;
   try {
+    const {
+      getNextPendingRecipient,
+      markRecipientSent,
+      markRecipientFailed,
+      getCampaignSentCountLast24h,
+      getLastCampaignSentAt,
+      changeCampaignStatus,
+    } = await import("./whatsapp.db");
+
+    // Tras un reinicio el ritmo se calcula desde el último envío real, para
+    // no mandar el siguiente al instante.
+    if (!ritmoRecuperado) {
+      const ultimo = await getLastCampaignSentAt();
+      ritmoRecuperado = true;
+      if (ultimo) {
+        campaignNextAllowedAt = Math.max(
+          campaignNextAllowedAt,
+          ultimo.getTime() + randomBetween(CAMPAIGN_MIN_GAP_MS, CAMPAIGN_MAX_GAP_MS)
+        );
+      }
+    }
+
     if (Date.now() < campaignNextAllowedAt) return;
     const s = sock;
     if (!s || connectionStatus !== "open") return;
     if (!isWithinSendingHours()) return;
-
-    const { getNextPendingRecipient, markRecipientSent, markRecipientFailed, getCampaignSentCountLast24h } =
-      await import("./whatsapp.db");
 
     const sentToday = await getCampaignSentCountLast24h();
     if (sentToday >= DAILY_CAMPAIGN_LIMIT) return;
@@ -864,22 +986,56 @@ async function processCampaignQueue() {
     const recipient = await getNextPendingRecipient();
     if (!recipient) return;
 
+    // Enviado en una vuelta anterior y sin apuntar: solo se apunta.
+    if (enviadosSinApuntar.has(recipient.id)) {
+      await markRecipientSent(recipient.id, recipient.campaignId);
+      enviadosSinApuntar.delete(recipient.id);
+      return;
+    }
+
     const jid = `${recipient.phone}@s.whatsapp.net`;
-    try {
-      if (recipient.campaignImageUrl) {
+
+    let imageBuffer: Buffer | null = null;
+    if (recipient.campaignImageUrl) {
+      try {
         // Read the actual image bytes and send them embedded in the message
         // (not a URL) so it arrives as a photo, not a download link.
         const { readStoredFile } = await import("./storage");
-        const imageBuffer = await readStoredFile(recipient.campaignImageUrl);
-        await s.sendMessage(jid, { image: imageBuffer, caption: recipient.campaignMessage }, { messageId: nuevoIdPropio() });
-      } else {
-        await s.sendMessage(jid, { text: recipient.campaignMessage }, { messageId: nuevoIdPropio() });
+        imageBuffer = await readStoredFile(recipient.campaignImageUrl);
+      } catch (err) {
+        // Sin la imagen no se envía a nadie: se pausa la campaña en vez de
+        // marcar como fallidos a todos los que quedan.
+        console.error(`[Campaign] No se puede leer la imagen de la campaña ${recipient.campaignId}; se pausa:`, err);
+        await changeCampaignStatus(recipient.campaignId, "running", "paused");
+        return;
       }
-      await markRecipientSent(recipient.id, recipient.campaignId);
+    }
+
+    let enviado = false;
+    try {
+      const messageId = nuevoIdPropio();
+      if (imageBuffer) {
+        await s.sendMessage(jid, { image: imageBuffer, caption: recipient.campaignMessage }, { messageId });
+      } else {
+        await s.sendMessage(jid, { text: recipient.campaignMessage }, { messageId });
+      }
+      enviado = true;
       console.log(`[Campaign] Sent to ${recipient.phone} (campaign ${recipient.campaignId})`);
+      // Si el cliente contesta, la IA tiene que saber qué se le mandó.
+      const conv = await getConversationByJid(jid).catch(() => null);
+      if (conv) {
+        await saveMessage(conv.id, "outbound_manual", recipient.campaignMessage, messageId).catch(() => undefined);
+      }
     } catch (err) {
       console.error(`[Campaign] Failed to send to ${recipient.phone}:`, err);
-      await markRecipientFailed(recipient.id);
+    }
+
+    try {
+      if (enviado) await markRecipientSent(recipient.id, recipient.campaignId);
+      else await markRecipientFailed(recipient.id);
+    } catch (err) {
+      if (enviado) enviadosSinApuntar.add(recipient.id);
+      console.error(`[Campaign] No se ha podido apuntar el envío a ${recipient.phone}:`, err);
     }
 
     campaignSentSinceBatch++;

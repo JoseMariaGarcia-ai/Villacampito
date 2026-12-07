@@ -1,24 +1,36 @@
 import { systemRouter } from "./_core/systemRouter";
 import { whatsappRouter } from "./whatsapp.router";
-import { publicProcedure, router } from "./_core/trpc";
+import { publicProcedure, router, exigirAdmin } from "./_core/trpc";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
-import { ENV } from "./_core/env";
 import {
   getAllOccupiedDates, addOccupiedDates, removeOccupiedDates,
   getAllOffers, getActiveOffer, createOffer, updateOffer, toggleOfferActive, deleteOffer,
   getAllClients, createClient, deleteClient,
 } from "./db";
-
-const ADMIN_PASSWORD = ENV.adminPassword;
+import { normalizarTelefono } from "./whatsappUtil";
 
 /** Procedure that requires admin password in input */
+/** «AAAA-MM-DD» que sea una fecha real (no 2026-02-30). */
+const fechaValida = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/)
+  .refine((f) => {
+    const [a, m, d] = f.split("-").map(Number);
+    const fecha = new Date(Date.UTC(a, m - 1, d));
+    return fecha.getUTCFullYear() === a && fecha.getUTCMonth() === m - 1 && fecha.getUTCDate() === d;
+  }, "Fecha no válida");
+
+/** Imagen subida a la web (/uploads/…) o a su almacén (https://…). */
+const urlImagen = z
+  .string()
+  .max(500)
+  .regex(/^(\/uploads\/|https:\/\/)[^\s"'<>]+$/, "Imagen no válida");
+
 const adminProcedure = publicProcedure
   .input(z.object({ password: z.string() }))
-  .use(({ input, next }) => {
-    if (input.password !== ADMIN_PASSWORD) {
-      throw new TRPCError({ code: "UNAUTHORIZED", message: "Contraseña incorrecta" });
-    }
+  .use(({ input, ctx, next }) => {
+    exigirAdmin(input.password, ctx);
     return next();
   });
 
@@ -35,17 +47,15 @@ export const appRouter = router({
     /** Admin: verify password */
     verifyPassword: publicProcedure
       .input(z.object({ password: z.string() }))
-      .mutation(({ input }) => {
-        if (input.password !== ADMIN_PASSWORD) {
-          throw new TRPCError({ code: "UNAUTHORIZED", message: "Contraseña incorrecta" });
-        }
+      .mutation(({ input, ctx }) => {
+        exigirAdmin(input.password, ctx);
         return { success: true };
       }),
 
     /** Admin: add occupied dates */
     addDates: adminProcedure
       .input(z.object({
-        dates: z.array(z.string().regex(/^\d{4}-\d{2}-\d{2}$/)),
+        dates: z.array(fechaValida).max(400),
       }))
       .mutation(async ({ input }) => {
         const added = await addOccupiedDates(input.dates);
@@ -55,7 +65,7 @@ export const appRouter = router({
     /** Admin: remove occupied dates */
     removeDates: adminProcedure
       .input(z.object({
-        dates: z.array(z.string().regex(/^\d{4}-\d{2}-\d{2}$/)),
+        dates: z.array(fechaValida).max(400),
       }))
       .mutation(async ({ input }) => {
         const removed = await removeOccupiedDates(input.dates);
@@ -79,10 +89,10 @@ export const appRouter = router({
     /** Admin: create a new offer */
     create: adminProcedure
       .input(z.object({
-        title: z.string().min(1, "El título es obligatorio"),
-        description: z.string().min(1, "La descripción es obligatoria"),
-        discount: z.string().optional(),
-        imageUrl: z.string().optional(),
+        title: z.string().trim().min(1, "El título es obligatorio").max(200, "El título admite 200 caracteres como máximo"),
+        description: z.string().trim().min(1, "La descripción es obligatoria").max(5000),
+        discount: z.string().trim().max(100, "El descuento admite 100 caracteres como máximo").optional(),
+        imageUrl: urlImagen.optional(),
       }))
       .mutation(async ({ input }) => {
         const offer = await createOffer({
@@ -98,10 +108,11 @@ export const appRouter = router({
     update: adminProcedure
       .input(z.object({
         id: z.number(),
-        title: z.string().min(1).optional(),
-        description: z.string().min(1).optional(),
-        discount: z.string().optional(),
-        imageUrl: z.string().nullable().optional(),
+        title: z.string().trim().min(1).max(200, "El título admite 200 caracteres como máximo").optional(),
+        description: z.string().trim().min(1).max(5000).optional(),
+        // null o vacío = quitar el descuento
+        discount: z.string().trim().max(100, "El descuento admite 100 caracteres como máximo").nullable().optional(),
+        imageUrl: urlImagen.nullable().optional(),
       }))
       .mutation(async ({ input }) => {
         const offer = await updateOffer(input.id, {
@@ -147,11 +158,15 @@ export const appRouter = router({
     /** Admin: add a new client */
     create: adminProcedure
       .input(z.object({
-        name: z.string().min(1, "El nombre es obligatorio"),
-        phone: z.string().min(1, "El teléfono es obligatorio"),
+        name: z.string().trim().min(1, "El nombre es obligatorio").max(200),
+        phone: z.string().min(1, "El teléfono es obligatorio").max(40),
       }))
       .mutation(async ({ input }) => {
-        const client = await createClient({ name: input.name, phone: input.phone });
+        const phone = normalizarTelefono(input.phone);
+        if (!phone) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "Teléfono no válido (ej.: 640 723 374 o +34 640 723 374)" });
+        }
+        const client = await createClient({ name: input.name, phone });
         return { client };
       }),
 

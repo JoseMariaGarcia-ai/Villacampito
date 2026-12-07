@@ -96,9 +96,14 @@ export async function storageGet(relKey: string): Promise<{ key: string; url: st
  */
 export async function readStoredFile(url: string): Promise<Buffer> {
   if (url.startsWith("/uploads/")) {
-    const key = url.replace(/^\/uploads\//, "");
-    const filePath = path.join(UPLOADS_DIR, key);
+    // Nunca fuera de la carpeta de subidas («/uploads/../../proc/self/environ»).
+    const filePath = path.resolve(UPLOADS_DIR, decodeURIComponent(url.slice("/uploads/".length)));
+    if (!filePath.startsWith(UPLOADS_DIR + path.sep)) throw new Error("Ruta de imagen no permitida");
     return fs.promises.readFile(filePath);
+  }
+  // Solo se descargan ficheros de nuestro propio almacén S3, nunca una URL cualquiera.
+  if (!S3_BUCKET || !url.startsWith(s3PublicUrl(""))) {
+    throw new Error("Imagen fuera del almacén de la web");
   }
   const res = await fetch(url);
   if (!res.ok) throw new Error(`Failed to fetch stored file (${res.status}): ${url}`);

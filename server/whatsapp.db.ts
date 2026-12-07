@@ -1,5 +1,6 @@
 import { eq, desc, asc, like, and, gte, sql as rawSql } from "drizzle-orm";
 import { getDb } from "./db";
+import { normalizarTelefono } from "./whatsappUtil";
 import {
   whatsappSessions,
   whatsappConversations,
@@ -60,11 +61,15 @@ export async function getOrCreateConversation(jid: string, name?: string, phone?
 
   if (existing[0]) return existing[0];
 
-  await db.insert(whatsappConversations).values({
-    jid,
-    name: name ?? null,
-    phone: phone ?? null,
-  });
+  // Dos primeros mensajes a la vez de un número nuevo no deben chocar.
+  await db
+    .insert(whatsappConversations)
+    .values({
+      jid,
+      name: name ?? null,
+      phone: phone ?? null,
+    })
+    .onDuplicateKeyUpdate({ set: { jid } });
 
   const created = await db
     .select()
@@ -162,15 +167,16 @@ export async function saveMessage(
   role: WhatsappMessage["role"],
   body: string,
   waMessageId?: string
-) {
+): Promise<number | null> {
   const db = await getDb();
   if (!db) throw new Error("DB not available");
-  await db.insert(whatsappMessages).values({
+  const result = await db.insert(whatsappMessages).values({
     conversationId,
     role,
     body,
     waMessageId: waMessageId ?? null,
   });
+  return (result[0] as any)?.insertId ?? null;
 }
 
 export async function getMessages(
@@ -179,12 +185,40 @@ export async function getMessages(
 ): Promise<WhatsappMessage[]> {
   const db = await getDb();
   if (!db) return [];
-  return db
+  // Los ÚLTIMOS `limit` mensajes, en orden cronológico (por id: createdAt
+  // solo tiene precisión de segundos).
+  const rows = await db
     .select()
     .from(whatsappMessages)
     .where(eq(whatsappMessages.conversationId, conversationId))
-    .orderBy(asc(whatsappMessages.createdAt))
+    .orderBy(desc(whatsappMessages.id))
     .limit(limit);
+  return rows.reverse();
+}
+
+/** Id del último mensaje recibido del cliente en esta conversación. */
+export async function getLastInboundMessageId(conversationId: number): Promise<number | null> {
+  const db = await getDb();
+  if (!db) return null;
+  const rows = await db
+    .select({ id: whatsappMessages.id })
+    .from(whatsappMessages)
+    .where(and(eq(whatsappMessages.conversationId, conversationId), eq(whatsappMessages.role, "inbound")))
+    .orderBy(desc(whatsappMessages.id))
+    .limit(1);
+  return rows[0]?.id ?? null;
+}
+
+/** ¿Ya está guardado un mensaje con este id de WhatsApp? */
+export async function existsMessageWithWaId(waMessageId: string): Promise<boolean> {
+  const db = await getDb();
+  if (!db) return false;
+  const rows = await db
+    .select({ id: whatsappMessages.id })
+    .from(whatsappMessages)
+    .where(eq(whatsappMessages.waMessageId, waMessageId))
+    .limit(1);
+  return rows.length > 0;
 }
 
 /** Returns last N messages formatted for Claude's messages array. */
@@ -412,7 +446,17 @@ export async function createCampaign(
 ) {
   const db = await getDb();
   if (!db) return null;
-  const shuffled = shuffle(recipients);
+  // Teléfonos en un solo formato y sin repetir: un número escrito de dos
+  // formas distintas no recibe la campaña dos veces.
+  const vistos = new Set<string>();
+  const validos: { name: string; phone: string }[] = [];
+  for (const r of recipients) {
+    const phone = normalizarTelefono(r.phone);
+    if (!phone || vistos.has(phone)) continue;
+    vistos.add(phone);
+    validos.push({ name: r.name, phone });
+  }
+  const shuffled = shuffle(validos);
   const result = await db.insert(campaigns).values({
     message,
     imageUrl: imageUrl ?? null,
@@ -447,6 +491,34 @@ export async function setCampaignStatus(id: number, status: Campaign["status"]) 
 }
 
 /** Cancel a campaign: stop future sends, keep history of what was already sent. */
+/** Cambia el estado de una campaña solo si está en `desde` (p. ej. reanudar solo una en pausa). */
+export async function changeCampaignStatus(
+  id: number,
+  desde: Campaign["status"],
+  hasta: Campaign["status"]
+): Promise<boolean> {
+  const db = await getDb();
+  if (!db) return false;
+  const result = await db
+    .update(campaigns)
+    .set({ status: hasta })
+    .where(and(eq(campaigns.id, id), eq(campaigns.status, desde)));
+  return ((result[0] as any)?.affectedRows ?? 0) > 0;
+}
+
+/** Hora del último mensaje de campaña enviado (para mantener el ritmo tras un reinicio). */
+export async function getLastCampaignSentAt(): Promise<Date | null> {
+  const db = await getDb();
+  if (!db) return null;
+  const rows = await db
+    .select({ sentAt: campaignRecipients.sentAt })
+    .from(campaignRecipients)
+    .where(eq(campaignRecipients.status, "sent"))
+    .orderBy(desc(campaignRecipients.sentAt))
+    .limit(1);
+  return rows[0]?.sentAt ?? null;
+}
+
 export async function cancelCampaign(id: number) {
   const db = await getDb();
   if (!db) return;

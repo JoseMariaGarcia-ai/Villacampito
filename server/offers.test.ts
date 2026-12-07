@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 
-const ADMIN_PASSWORD = "Villacampito2023";
+const ADMIN_PASSWORD = "contrasena-de-prueba";
 const WRONG_PASSWORD = "wrong";
 
 describe("Offers procedures", () => {
@@ -10,7 +10,7 @@ describe("Offers procedures", () => {
   });
 
   it("should accept correct password", () => {
-    expect(ADMIN_PASSWORD).toBe("Villacampito2023");
+    expect(ADMIN_PASSWORD).toBe("contrasena-de-prueba");
   });
 
   it("should validate offer title is required", () => {

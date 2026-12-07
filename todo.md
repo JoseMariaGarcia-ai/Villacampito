@@ -42,7 +42,7 @@
 - [x] Fix: Intercambiar títulos de vídeos (exterior↔interior están al revés)
 - [x] Crear tabla occupiedDates en base de datos
 - [x] Crear procedimientos tRPC para CRUD de días ocupados con autenticación por contraseña
-- [x] Crear página de admin (/admin) con login por contraseña (Villacampito2023)
+- [x] Crear página de admin (/admin) con login por contraseña (variable ADMIN_PASSWORD)
 - [x] Panel admin: calendario interactivo para añadir/eliminar días ocupados
 - [x] Actualizar PricingSection para leer días ocupados desde la API (no hardcoded)
 - [x] Migrar días ocupados actuales a la base de datos (63 días)

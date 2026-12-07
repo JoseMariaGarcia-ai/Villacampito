@@ -3,6 +3,7 @@ import { trpc } from "@/lib/trpc";
 import { X, MessageCircle } from "lucide-react";
 
 const POPUP_DELAY_MS = 5_000; // 5 seconds
+const CLAVE_CERRADA = "villacampito-oferta-cerrada";
 
 export default function OfferPopup() {
   const [visible, setVisible] = useState(false);
@@ -13,19 +14,32 @@ export default function OfferPopup() {
   });
 
   const offer = data?.offer;
+  const offerId = offer?.id;
 
+  // Depende del id (no del objeto, que cambia en cada recarga de datos) y no
+  // vuelve a salir en la misma visita si ya se cerró.
   useEffect(() => {
-    if (!offer) return;
+    if (offerId == null) return;
+    try {
+      if (sessionStorage.getItem(CLAVE_CERRADA) === String(offerId)) return;
+    } catch {
+      /* sin almacenamiento: se enseña igual */
+    }
 
     const timer = setTimeout(() => {
       setVisible(true);
     }, POPUP_DELAY_MS);
 
     return () => clearTimeout(timer);
-  }, [offer]);
+  }, [offerId]);
 
   const handleClose = () => {
     setVisible(false);
+    try {
+      if (offerId != null) sessionStorage.setItem(CLAVE_CERRADA, String(offerId));
+    } catch {
+      /* da igual */
+    }
   };
 
   if (!visible || !offer) return null;

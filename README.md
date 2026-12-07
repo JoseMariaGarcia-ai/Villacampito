@@ -41,9 +41,9 @@ panel de Manus y colocarlos en las rutas indicadas en
    cp .env.example .env
    ```
 
-   Edita `.env` y rellena al menos `DATABASE_URL`. Cambia también
-   `ADMIN_PASSWORD` antes de publicar el sitio (por defecto es
-   `Villacampito2023`, la misma que ya conocía el dueño de la villa).
+   Edita `.env` y rellena al menos `DATABASE_URL` y `ADMIN_PASSWORD`
+   (contraseña del panel `/admin`, larga y aleatoria). No hay contraseña
+   por defecto: sin `ADMIN_PASSWORD` el panel queda bloqueado.
 
 2. Instala dependencias (esto también actualizará `pnpm-lock.yaml`, ya que se
    han eliminado varias dependencias específicas de Manus):

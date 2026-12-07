@@ -1,8 +1,7 @@
 // server/whatsapp.router.ts
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
-import { router, publicProcedure } from "./_core/trpc";
-import { ENV } from "./_core/env";
+import { router, publicProcedure, exigirAdmin } from "./_core/trpc";
 import {
   getAllConversations,
   getMessages,
@@ -18,7 +17,7 @@ import {
   createCampaign,
   getAllCampaigns,
   getCampaignRecipients,
-  setCampaignStatus,
+  changeCampaignStatus,
   cancelCampaign,
   pauseConversationAi,
   clearConversationAiPause,
@@ -39,10 +38,8 @@ import {
 
 const adminProcedure = publicProcedure
   .input(z.object({ password: z.string() }).passthrough())
-  .use(({ input, next }) => {
-    if ((input as any).password !== ENV.adminPassword) {
-      throw new TRPCError({ code: "UNAUTHORIZED", message: "Contraseña incorrecta" });
-    }
+  .use(({ input, ctx, next }) => {
+    exigirAdmin((input as any).password, ctx);
     return next();
   });
 
@@ -116,10 +113,12 @@ export const whatsappRouter = router({
       const conv = convs.find((c) => c.jid === input.jid);
       if (!conv) throw new TRPCError({ code: "NOT_FOUND", message: "Conversación no encontrada" });
 
-      await sendManualMessage(input.jid, input.text);
-      await saveMessage(conv.id, "outbound_manual", input.text);
-      // Ha contestado una persona: la IA se calla 30 minutos en esta conversación.
+      // Ha contestado una persona: la IA se calla 30 minutos en esta
+      // conversación. Se pausa ANTES de enviar, para que una respuesta de la
+      // IA que se estaba preparando no salga justo detrás.
       await pauseConversationAi(conv.id, MINUTOS_PAUSA_HUMANA);
+      const waId = await sendManualMessage(input.jid, input.text);
+      await saveMessage(conv.id, "outbound_manual", input.text, waId);
       return { ok: true };
     }),
 
@@ -206,14 +205,16 @@ export const whatsappRouter = router({
     pause: adminProcedure
       .input(z.object({ password: z.string(), id: z.number() }))
       .mutation(async ({ input }) => {
-        await setCampaignStatus(input.id, "paused");
+        await changeCampaignStatus(input.id, "running", "paused");
         return { ok: true };
       }),
 
     resume: adminProcedure
       .input(z.object({ password: z.string(), id: z.number() }))
       .mutation(async ({ input }) => {
-        await setCampaignStatus(input.id, "running");
+        // Solo una campaña en pausa: nunca reactivar una cancelada o terminada.
+        const ok = await changeCampaignStatus(input.id, "paused", "running");
+        if (!ok) throw new TRPCError({ code: "CONFLICT", message: "La campaña no está en pausa" });
         return { ok: true };
       }),
 
