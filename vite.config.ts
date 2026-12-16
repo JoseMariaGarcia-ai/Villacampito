@@ -10,6 +10,7 @@ export default defineConfig({
   resolve: {
     alias: {
       "@": path.resolve(import.meta.dirname, "client", "src"),
+      "@shared": path.resolve(import.meta.dirname, "shared"),
     },
   },
   envDir: path.resolve(import.meta.dirname),
@@ -23,6 +24,8 @@ export default defineConfig({
     host: true,
     fs: {
       strict: true,
+      // shared/ está fuera de client/: se permite leerlo en desarrollo.
+      allow: [path.resolve(import.meta.dirname)],
       deny: ["**/.*"],
     },
   },

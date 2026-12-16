@@ -12,7 +12,8 @@ import { Menu, X, MapPin } from "lucide-react";
 const NAV_ITEMS = [
   { label: "Inicio", href: "#inicio" },
   { label: "Características", href: "#caracteristicas" },
-  { label: "Tarifas y Disponibilidad", href: "#tarifas" },
+  { label: "Reservar", href: "#reservar" },
+  { label: "Tarifas", href: "#tarifas" },
   { label: "Galería", href: "#galeria" },
   { label: "Vídeos", href: "#videos" },
   { label: "Normas", href: "#normas" },

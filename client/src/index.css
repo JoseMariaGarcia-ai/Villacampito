@@ -183,3 +183,8 @@
     display: none;
   }
 }
+
+/* Con un diálogo abierto (formulario de reserva…), el botón flotante de WhatsApp no tapa el contenido. */
+body:has([role="dialog"][data-state="open"]) .whatsapp-flotante {
+  display: none;
+}

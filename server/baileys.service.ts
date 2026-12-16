@@ -885,6 +885,27 @@ export async function sendManualMessage(jid: string, text: string): Promise<stri
 }
 
 /**
+ * Envía un WhatsApp desde el número de la villa (avisos internos, p. ej. una
+ * reserva nueva al dueño). Devuelve false si WhatsApp no está conectado o
+ * falla el envío; nunca lanza.
+ */
+export async function enviarAvisoWhatsapp(telefono: string, texto: string): Promise<boolean> {
+  const s = sock;
+  if (!s || connectionStatus !== "open") {
+    console.warn("[Avisos] WhatsApp no está conectado: aviso sin enviar");
+    return false;
+  }
+  try {
+    const jid = `${telefono.replace(/\D/g, "")}@s.whatsapp.net`;
+    await s.sendMessage(jid, { text: texto }, { messageId: nuevoIdPropio() });
+    return true;
+  } catch (err) {
+    console.error("[Avisos] No se ha podido enviar el WhatsApp:", err);
+    return false;
+  }
+}
+
+/**
  * Sends a one-off test message (optionally with an image) to a single phone
  * number, bypassing the campaign queue/pacing entirely — used from the
  * Campaigns panel to verify a message looks right before a bulk send.

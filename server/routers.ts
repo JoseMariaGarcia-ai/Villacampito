@@ -9,6 +9,19 @@ import {
   getAllClients, createClient, deleteClient,
 } from "./db";
 import { normalizarTelefono } from "./whatsappUtil";
+import {
+  ErrorReserva,
+  disponibilidad,
+  crearReservaYPago,
+  estadoReservaPublica,
+  cancelarReservaPendiente,
+  listarReservas,
+  anularReservaPanel,
+  reenviarAviso,
+  listarFechasEspeciales,
+  marcarFechasEspeciales,
+  quitarFechasEspeciales,
+} from "./reservas";
 
 /** Procedure that requires admin password in input */
 /** «AAAA-MM-DD» que sea una fecha real (no 2026-02-30). */
@@ -26,6 +39,30 @@ const urlImagen = z
   .string()
   .max(500)
   .regex(/^(\/uploads\/|https:\/\/)[^\s"'<>]+$/, "Imagen no válida");
+
+/** Convierte los errores de las reservas en errores de tRPC con su mensaje. */
+async function conErroresDeReserva<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (err) {
+    if (err instanceof ErrorReserva) throw new TRPCError({ code: err.codigo, message: err.message });
+    throw err;
+  }
+}
+
+/** Como mucho 6 reservas iniciadas por conexión y hora (que nadie aparte todo el calendario). */
+const reservasPorIp = new Map<string, number[]>();
+function limitarReservasPorIp(ip: string | undefined) {
+  const clave = ip || "desconocida";
+  const ahora = Date.now();
+  const recientes = (reservasPorIp.get(clave) ?? []).filter((t) => ahora - t < 60 * 60_000);
+  if (recientes.length >= 6) {
+    throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "Demasiados intentos. Escríbenos por WhatsApp y te ayudamos." });
+  }
+  recientes.push(ahora);
+  reservasPorIp.set(clave, recientes);
+  if (reservasPorIp.size > 5000) reservasPorIp.clear();
+}
 
 const adminProcedure = publicProcedure
   .input(z.object({ password: z.string() }))
@@ -176,6 +213,78 @@ export const appRouter = router({
       .mutation(async ({ input }) => {
         const deleted = await deleteClient(input.id);
         return { deleted };
+      }),
+  }),
+
+  reservas: router({
+    /** Público: días ocupados, fechas especiales y si el pago online está activo. */
+    disponibilidad: publicProcedure.query(() => disponibilidad()),
+
+    /** Público: crea la reserva y devuelve la dirección de pago de Stripe. */
+    crear: publicProcedure
+      .input(
+        z.object({
+          primerDia: fechaValida,
+          ultimoDia: fechaValida,
+          nombre: z.string().trim().min(2, "Escribe tu nombre").max(200),
+          telefono: z.string().trim().min(6, "Escribe tu teléfono").max(40),
+          email: z.union([z.string().trim().email("Correo no válido").max(200), z.literal("")]).optional(),
+          personas: z.number().int().min(1).max(15).optional(),
+          aceptaNormas: z.boolean().refine((v) => v === true, "Tienes que aceptar las normas de la casa"),
+          importeVisto: z.number().min(0).max(100_000),
+        })
+      )
+      .mutation(async ({ input, ctx }) => {
+        limitarReservasPorIp(ctx.req.ip);
+        return conErroresDeReserva(() =>
+          crearReservaYPago({ ...input, email: input.email || null, personas: input.personas ?? null })
+        );
+      }),
+
+    /** Público: estado de una reserva (página de vuelta del pago). */
+    estado: publicProcedure
+      .input(z.object({ codigo: z.string().regex(/^[0-9a-f]{32}$/), sessionId: z.string().max(255).optional() }))
+      .query(({ input }) => conErroresDeReserva(() => estadoReservaPublica(input.codigo, input.sessionId))),
+
+    /** Público: el cliente vuelve sin pagar. */
+    cancelar: publicProcedure
+      .input(z.object({ codigo: z.string().regex(/^[0-9a-f]{32}$/) }))
+      .mutation(async ({ input }) => {
+        await cancelarReservaPendiente(input.codigo);
+        return { ok: true };
+      }),
+
+    /** Panel: reservas recientes. */
+    listar: adminProcedure.query(async () => ({ reservas: await listarReservas() })),
+
+    /** Panel: anular una reserva y liberar sus días. */
+    anular: adminProcedure
+      .input(z.object({ id: z.number().int() }))
+      .mutation(async ({ input }) => {
+        await conErroresDeReserva(() => anularReservaPanel(input.id));
+        return { ok: true };
+      }),
+
+    /** Panel: volver a mandar el aviso de una reserva. */
+    reenviarAviso: adminProcedure
+      .input(z.object({ id: z.number().int() }))
+      .mutation(({ input }) => conErroresDeReserva(() => reenviarAviso(input.id))),
+
+    /** Panel: fechas con precio especial (se consultan, no se reservan online). */
+    especiales: adminProcedure.query(async () => ({ fechas: await listarFechasEspeciales() })),
+
+    marcarEspeciales: adminProcedure
+      .input(z.object({ fechas: z.array(fechaValida).min(1).max(400), motivo: z.string().trim().max(100).optional() }))
+      .mutation(async ({ input }) => {
+        await marcarFechasEspeciales(input.fechas, input.motivo || null);
+        return { ok: true, total: input.fechas.length };
+      }),
+
+    quitarEspeciales: adminProcedure
+      .input(z.object({ fechas: z.array(fechaValida).min(1).max(400) }))
+      .mutation(async ({ input }) => {
+        await quitarFechasEspeciales(input.fechas);
+        return { ok: true, total: input.fechas.length };
       }),
   }),
 

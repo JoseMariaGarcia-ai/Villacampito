@@ -3,9 +3,10 @@ import { trpc } from "@/lib/trpc";
 import {
   ChevronLeft, ChevronRight, Lock, Plus, Trash2, LogOut, Calendar,
   Loader2, BarChart3, Tag, Power, PowerOff, Pencil, X, Check, ImagePlus,
-  MessageCircle, Users, Search,
+  MessageCircle, Users, Search, Euro,
 } from "lucide-react";
 import WhatsAppPanel from "@/components/admin/WhatsAppPanel";
+import ReservasPanel from "@/components/admin/ReservasPanel";
 
 const DAYS_ES = ["LU", "MA", "MI", "JU", "VI", "SA", "DO"];
 const MONTHS_ES = [
@@ -646,7 +647,7 @@ export default function Admin() {
   const [password, setPassword] = useState("");
   const [authenticated, setAuthenticated] = useState(false);
   const [error, setError] = useState("");
-  const [activeTab, setActiveTab] = useState<"calendar" | "offers" | "clients" | "whatsapp">("calendar");
+  const [activeTab, setActiveTab] = useState<"calendar" | "reservas" | "offers" | "clients" | "whatsapp">("calendar");
 
   const verifyMutation = trpc.calendar.verifyPassword.useMutation({
     onSuccess: () => { setAuthenticated(true); setError(""); },
@@ -747,6 +748,18 @@ export default function Admin() {
             </span>
           </button>
           <button
+            onClick={() => setActiveTab("reservas")}
+            className={`shrink-0 whitespace-nowrap px-4 py-3 text-sm font-medium border-b-2 transition-colors ${
+              activeTab === "reservas"
+                ? "border-[oklch(0.28_0.07_245)] text-[oklch(0.28_0.07_245)]"
+                : "border-transparent text-gray-500 hover:text-gray-700"
+            }`}
+          >
+            <span className="flex items-center gap-2">
+              <Euro className="w-4 h-4" /> Reservas
+            </span>
+          </button>
+          <button
             onClick={() => setActiveTab("offers")}
             className={`shrink-0 whitespace-nowrap px-4 py-3 text-sm font-medium border-b-2 transition-colors ${
               activeTab === "offers"
@@ -842,6 +855,12 @@ export default function Admin() {
               </div>
             )}
           </>
+        )}
+
+        {activeTab === "reservas" && (
+          <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-6">
+            <ReservasPanel password={password} />
+          </div>
         )}
 
         {activeTab === "offers" && (

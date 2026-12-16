@@ -1,341 +1,22 @@
 /*
  * PricingSection — Villa Campito
- * Design: Accordion pricing by season + sticky calendar.
- * Calendar with manually-set occupied dates (red) from owner's document.
+ * Design: Accordion pricing by season + calendario de reservas con precios.
  */
 
-import { useState, useMemo } from "react";
+import { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { ChevronLeft, ChevronRight, ChevronDown, CalendarDays, Euro, AlertTriangle, Loader2 } from "lucide-react";
-import { trpc } from "@/lib/trpc";
+import { ChevronDown, CalendarDays, Euro, AlertTriangle } from "lucide-react";
+import CalendarioReservas from "@/components/reservas/CalendarioReservas";
+import { ANIOS_CON_TARIFAS, tablaTarifas } from "@shared/tarifas";
 
-/* ─── Types ─── */
-interface DayInfo {
-  day: number;
-  occupied: boolean;
-}
-
-/* ─── Calendar constants ─── */
-const MONTH_NAMES = [
-  "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio",
-  "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"
-];
-
-const DAY_NAMES = ["LU", "MA", "MI", "JU", "VI", "SA", "DO"];
-
-function pad(n: number) { return n.toString().padStart(2, "0"); }
-
-function getMonthDays(year: number, month: number, occupiedSet: Set<string>): DayInfo[] {
-  const firstDay = new Date(year, month - 1, 1).getDay();
-  const daysInMonth = new Date(year, month, 0).getDate();
-  const startOffset = firstDay === 0 ? 6 : firstDay - 1;
-
-  const days: DayInfo[] = [];
-  for (let i = 0; i < startOffset; i++) {
-    days.push({ day: 0, occupied: false });
-  }
-  for (let d = 1; d <= daysInMonth; d++) {
-    const dateStr = `${year}-${pad(month)}-${pad(d)}`;
-    days.push({ day: d, occupied: occupiedSet.has(dateStr) });
-  }
-  return days;
-}
-
-/* ─── Calendar Component ─── */
-function Calendar() {
-  const now = new Date();
-  const [month, setMonth] = useState(now.getMonth() + 1);
-  const [year, setYear] = useState(now.getFullYear());
-
-  const { data, isLoading, isError } = trpc.calendar.getOccupiedDates.useQuery();
-  const occupiedSet = useMemo(() => new Set(data?.dates ?? []), [data]);
-
-  const days = getMonthDays(year, month, occupiedSet);
-
-  if (isLoading) {
-    return (
-      <div className="bg-white border border-[oklch(0.9_0.005_250)] p-5 sm:p-6 flex items-center justify-center min-h-[300px]">
-        <Loader2 className="w-6 h-6 animate-spin text-[oklch(0.5_0.01_250)]" />
-      </div>
-    );
-  }
-
-  // Sin datos no se puede decir que los días estén libres.
-  if (isError) {
-    return (
-      <div className="bg-white border border-[oklch(0.9_0.005_250)] p-5 sm:p-6 flex items-center justify-center min-h-[300px] text-center text-sm text-[oklch(0.4_0.01_250)]">
-        No se ha podido cargar la disponibilidad. Consúltanos por WhatsApp en el 640 723 374.
-      </div>
-    );
-  }
-
-  const prev = () => {
-    if (month === 1) { setMonth(12); setYear(year - 1); }
-    else setMonth(month - 1);
-  };
-  const next = () => {
-    if (month === 12) { setMonth(1); setYear(year + 1); }
-    else setMonth(month + 1);
-  };
-
-  const today = new Date();
-  const isPastDay = (day: number) => {
-    if (year < today.getFullYear()) return true;
-    if (year === today.getFullYear() && month < today.getMonth() + 1) return true;
-    if (year === today.getFullYear() && month === today.getMonth() + 1 && day < today.getDate()) return true;
-    return false;
-  };
-
-  const isToday = (day: number) => {
-    return year === today.getFullYear() && month === today.getMonth() + 1 && day === today.getDate();
-  };
-
-  return (
-    <div className="bg-white border border-[oklch(0.9_0.005_250)] p-5 sm:p-6">
-      {/* Month navigation */}
-      <div className="flex items-center justify-between mb-5">
-        <button onClick={prev} className="p-2 hover:bg-[oklch(0.97_0.005_80)] transition-colors rounded" aria-label="Mes anterior">
-          <ChevronLeft className="w-5 h-5 text-[oklch(0.28_0.07_245)]" />
-        </button>
-        <h4 className="font-heading text-lg font-semibold text-[oklch(0.28_0.07_245)]">
-          {MONTH_NAMES[month - 1]} {year}
-        </h4>
-        <button onClick={next} className="p-2 hover:bg-[oklch(0.97_0.005_80)] transition-colors rounded" aria-label="Mes siguiente">
-          <ChevronRight className="w-5 h-5 text-[oklch(0.28_0.07_245)]" />
-        </button>
-      </div>
-
-      {/* Day headers */}
-      <div className="grid grid-cols-7 gap-1 mb-2">
-        {DAY_NAMES.map((d) => (
-          <div key={d} className="text-center text-[10px] font-bold text-[oklch(0.5_0.01_250)] uppercase py-1.5">
-            {d}
-          </div>
-        ))}
-      </div>
-
-      {/* Days grid */}
-      <div className="grid grid-cols-7 gap-1">
-        {days.map((d, i) => (
-          <div
-            key={i}
-            className={`text-center py-2 sm:py-2.5 text-sm rounded transition-colors ${
-              d.day === 0
-                ? ""
-                : d.occupied
-                ? "bg-red-500/15 text-red-600 font-bold line-through"
-                : isPastDay(d.day)
-                ? "text-[oklch(0.7_0.01_250)]"
-                : isToday(d.day)
-                ? "bg-[oklch(0.28_0.07_245)] text-white font-semibold"
-                : "text-[oklch(0.28_0.07_245)] hover:bg-[oklch(0.97_0.005_80)]"
-            }`}
-          >
-            {d.day > 0 ? d.day : ""}
-          </div>
-        ))}
-      </div>
-
-      {/* Legend */}
-      <div className="flex items-center gap-5 mt-5 pt-4 border-t border-[oklch(0.9_0.005_250)]">
-        <div className="flex items-center gap-2">
-          <div className="w-3.5 h-3.5 rounded bg-[oklch(0.97_0.005_80)] border border-[oklch(0.9_0.005_250)]" />
-          <span className="text-[11px] text-[oklch(0.5_0.01_250)]">Disponible</span>
-        </div>
-        <div className="flex items-center gap-2">
-          <div className="w-3.5 h-3.5 rounded bg-red-500/15 border border-red-200" />
-          <span className="text-[11px] text-[oklch(0.5_0.01_250)]">Ocupado</span>
-        </div>
-        <div className="flex items-center gap-2">
-          <div className="w-3.5 h-3.5 rounded bg-[oklch(0.28_0.07_245)]" />
-          <span className="text-[11px] text-[oklch(0.5_0.01_250)]">Hoy</span>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-/* ─── Pricing Data — All seasons 2026 ─── */
-const PRICING_DATA_2026 = [
-  {
-    period: "Enero — Febrero — Marzo",
-    rows: [
-      { type: "Día entre semana", price: "250€", note: "Más de 1 día: consultar" },
-      { type: "Viernes", price: "350€", note: "" },
-      { type: "Sábado", price: "350€", note: "" },
-      { type: "Domingo", price: "250€", note: "" },
-      { type: "Fin de semana (2 días)", price: "550€", note: "" },
-      { type: "Fin de semana (3 días)", price: "650€", note: "" },
-      { type: "Semanas y quincenas", price: "Consultar", note: "" },
-    ],
-  },
-  {
-    period: "Abril",
-    rows: [
-      { type: "Día entre semana", price: "250€", note: "Más de 1 día: consultar" },
-      { type: "Viernes", price: "450€", note: "" },
-      { type: "Sábado", price: "450€", note: "" },
-      { type: "Domingo", price: "300€", note: "" },
-      { type: "Fin de semana (2 días)", price: "650€", note: "" },
-      { type: "Fin de semana (3 días)", price: "750€", note: "" },
-      { type: "Semanas y quincenas", price: "Consultar", note: "" },
-    ],
-  },
-  {
-    period: "1 Mayo — 11 Junio",
-    rows: [
-      { type: "Día entre semana", price: "350€", note: "Más de 1 día: consultar" },
-      { type: "Fin de semana (2 días)", price: "1.050€", note: "" },
-      { type: "Fin de semana (3 días)", price: "1.250€", note: "" },
-      { type: "Semana (lunes a lunes)", price: "2.050€", note: "" },
-      { type: "Quincenas", price: "Consultar", note: "" },
-    ],
-  },
-  {
-    period: "12 Junio — 3 Agosto",
-    rows: [
-      { type: "Día entre semana", price: "450€", note: "Más de 1 día: consultar" },
-      { type: "Fin de semana (2 días)", price: "1.550€", note: "" },
-      { type: "Fin de semana (3 días)", price: "1.850€", note: "" },
-      { type: "Semana (lunes a lunes)", price: "3.050€", note: "" },
-      { type: "Quincenas", price: "Consultar", note: "" },
-    ],
-  },
-  {
-    period: "Agosto (desde el lunes 3)",
-    rows: [
-      { type: "Semana (lunes a lunes)", price: "3.500€", note: "Solo semanas completas" },
-      { type: "Quincenas", price: "Consultar", note: "" },
-    ],
-  },
-  {
-    period: "1 — 15 Septiembre",
-    rows: [
-      { type: "Día entre semana", price: "350€", note: "Más de 1 día: consultar" },
-      { type: "Fin de semana (2 días)", price: "1.250€", note: "" },
-      { type: "Fin de semana (3 días)", price: "1.550€", note: "" },
-      { type: "Semana (lunes a lunes)", price: "2.050€", note: "" },
-      { type: "Quincenas", price: "Consultar", note: "" },
-    ],
-  },
-  {
-    period: "16 — 30 Septiembre",
-    rows: [
-      { type: "Día entre semana", price: "250€", note: "Más de 1 día: consultar" },
-      { type: "Fin de semana (2 días)", price: "1.050€", note: "" },
-      { type: "Fin de semana (3 días)", price: "1.250€", note: "" },
-      { type: "Semana (lunes a lunes)", price: "1.550€", note: "" },
-      { type: "Quincenas", price: "Consultar", note: "" },
-    ],
-  },
-  {
-    period: "Octubre — Noviembre — Diciembre",
-    rows: [
-      { type: "Día entre semana", price: "250€", note: "Más de 1 día: consultar" },
-      { type: "Viernes", price: "350€", note: "" },
-      { type: "Sábado", price: "350€", note: "" },
-      { type: "Domingo", price: "250€", note: "" },
-      { type: "Fin de semana (2 días)", price: "550€", note: "" },
-      { type: "Fin de semana (3 días)", price: "650€", note: "" },
-      { type: "Semanas y quincenas", price: "Consultar", note: "" },
-    ],
-  },
-];
-
-/* ─── Pricing Data — All seasons 2027 (mismas tarifas que 2026, fechas ajustadas) ─── */
-const PRICING_DATA_2027 = [
-  {
-    period: "Enero — Febrero — Marzo",
-    rows: [
-      { type: "Día entre semana", price: "250€", note: "Más de 1 día: consultar" },
-      { type: "Viernes", price: "350€", note: "" },
-      { type: "Sábado", price: "350€", note: "" },
-      { type: "Domingo", price: "250€", note: "" },
-      { type: "Fin de semana (2 días)", price: "550€", note: "" },
-      { type: "Fin de semana (3 días)", price: "650€", note: "" },
-      { type: "Semanas y quincenas", price: "Consultar", note: "" },
-    ],
-  },
-  {
-    period: "Abril",
-    rows: [
-      { type: "Día entre semana", price: "250€", note: "Más de 1 día: consultar" },
-      { type: "Viernes", price: "450€", note: "" },
-      { type: "Sábado", price: "450€", note: "" },
-      { type: "Domingo", price: "300€", note: "" },
-      { type: "Fin de semana (2 días)", price: "650€", note: "" },
-      { type: "Fin de semana (3 días)", price: "750€", note: "" },
-      { type: "Semanas y quincenas", price: "Consultar", note: "" },
-    ],
-  },
-  {
-    period: "1 Mayo — 13 Junio",
-    rows: [
-      { type: "Día entre semana", price: "350€", note: "Más de 1 día: consultar" },
-      { type: "Fin de semana (2 días)", price: "1.050€", note: "" },
-      { type: "Fin de semana (3 días)", price: "1.250€", note: "" },
-      { type: "Semana (lunes a lunes)", price: "2.050€", note: "" },
-      { type: "Quincenas", price: "Consultar", note: "" },
-    ],
-  },
-  {
-    period: "14 Junio — 1 Agosto",
-    rows: [
-      { type: "Día entre semana", price: "450€", note: "Más de 1 día: consultar" },
-      { type: "Fin de semana (2 días)", price: "1.550€", note: "" },
-      { type: "Fin de semana (3 días)", price: "1.850€", note: "" },
-      { type: "Semana (lunes a lunes)", price: "3.050€", note: "" },
-      { type: "Quincenas", price: "Consultar", note: "" },
-    ],
-  },
-  {
-    period: "Agosto (desde el lunes 2)",
-    rows: [
-      { type: "Semana (lunes a lunes)", price: "3.500€", note: "Solo semanas completas" },
-      { type: "Quincenas", price: "Consultar", note: "" },
-    ],
-  },
-  {
-    period: "1 — 12 Septiembre",
-    rows: [
-      { type: "Día entre semana", price: "350€", note: "Más de 1 día: consultar" },
-      { type: "Fin de semana (2 días)", price: "1.250€", note: "" },
-      { type: "Fin de semana (3 días)", price: "1.550€", note: "" },
-      { type: "Semana (lunes a lunes)", price: "2.050€", note: "" },
-      { type: "Quincenas", price: "Consultar", note: "" },
-    ],
-  },
-  {
-    period: "13 — 30 Septiembre",
-    rows: [
-      { type: "Día entre semana", price: "250€", note: "Más de 1 día: consultar" },
-      { type: "Fin de semana (2 días)", price: "1.050€", note: "" },
-      { type: "Fin de semana (3 días)", price: "1.250€", note: "" },
-      { type: "Semana (lunes a lunes)", price: "1.550€", note: "" },
-      { type: "Quincenas", price: "Consultar", note: "" },
-    ],
-  },
-  {
-    period: "Octubre — Noviembre — Diciembre",
-    rows: [
-      { type: "Día entre semana", price: "250€", note: "Más de 1 día: consultar" },
-      { type: "Viernes", price: "350€", note: "" },
-      { type: "Sábado", price: "350€", note: "" },
-      { type: "Domingo", price: "250€", note: "" },
-      { type: "Fin de semana (2 días)", price: "550€", note: "" },
-      { type: "Fin de semana (3 días)", price: "650€", note: "" },
-      { type: "Semanas y quincenas", price: "Consultar", note: "" },
-    ],
-  },
-];
-
-const PRICING_BY_YEAR: Record<number, typeof PRICING_DATA_2026> = {
-  2026: PRICING_DATA_2026,
-  2027: PRICING_DATA_2027,
-};
+/* ─── Tarifas: salen de shared/tarifas.ts (la misma fuente que usa el cobro) ─── */
+type BloqueTarifa = ReturnType<typeof tablaTarifas>[number];
+const PRICING_BY_YEAR: Record<number, BloqueTarifa[]> = Object.fromEntries(
+  ANIOS_CON_TARIFAS.map((anio) => [anio, tablaTarifas(anio)])
+);
 
 /* ─── Accordion Item ─── */
-function PricingAccordion({ block, index }: { block: typeof PRICING_DATA_2026[0]; index: number }) {
+function PricingAccordion({ block, index }: { block: BloqueTarifa; index: number }) {
   const [open, setOpen] = useState(false);
 
   return (
@@ -446,7 +127,7 @@ export default function PricingSection() {
               Precios
             </h2>
             <div className="flex gap-2" role="tablist" aria-label="Seleccionar año de tarifas">
-              {[2026, 2027].map((y) => (
+              {ANIOS_CON_TARIFAS.map((y) => (
                 <button
                   key={y}
                   type="button"
@@ -502,16 +183,17 @@ export default function PricingSection() {
             whileInView={{ opacity: 1, y: 0 }}
             viewport={{ once: true, margin: "-50px" }}
             transition={{ duration: 0.5, delay: 0.2 }}
-            className="lg:col-span-2"
+            // En el móvil el calendario de reservas va antes que las tablas.
+            className="lg:col-span-2 order-first lg:order-none"
           >
-            <div className="sticky top-24">
+            <div id="reservar" className="scroll-mt-24">
               <div className="flex items-center gap-3 mb-4">
                 <CalendarDays className="w-5 h-5 text-[oklch(0.72_0.15_60)]" />
                 <h3 className="font-heading text-lg font-bold text-[oklch(0.28_0.07_245)]">
-                  Disponibilidad
+                  Reserva online
                 </h3>
               </div>
-              <Calendar />
+              <CalendarioReservas />
               <div className="mt-6">
                 <a
                   href="https://wa.me/34640723374?text=Hola%2C%20me%20gustar%C3%ADa%20consultar%20la%20disponibilidad%20de%20Villa%20Campito.%20%C2%A1Gracias!"

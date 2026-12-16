@@ -32,7 +32,7 @@ export default function WhatsAppFloat() {
           animate={{ opacity: 1, scale: 1, y: 0 }}
           exit={{ opacity: 0, scale: 0.5, y: 20 }}
           transition={{ type: "spring", stiffness: 260, damping: 20 }}
-          className="fixed bottom-6 right-6 sm:bottom-6 z-[9999] flex items-center gap-0 max-sm:bottom-16"
+          className="whatsapp-flotante fixed bottom-6 right-6 sm:bottom-6 z-[9999] flex items-center gap-0 max-sm:bottom-16"
           onMouseEnter={() => setHovered(true)}
           onMouseLeave={() => setHovered(false)}
         >

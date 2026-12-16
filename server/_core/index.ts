@@ -7,6 +7,13 @@ import { appRouter } from "../routers";
 import { createContext } from "./context";
 import { comprobarAccesoAdmin, estadoContrasenaAdmin } from "./adminAuth";
 import { silenciarRegistrosDeClaves } from "./registrosSeguros";
+import { firmaWebhookValida } from "../stripe";
+import {
+  confirmarPagoDeSesion,
+  caducarReservaDeSesion,
+  sembrarFechasEspeciales,
+  repasarReservasPendientes,
+} from "../reservas";
 import { serveStatic, setupVite } from "./vite";
 import { storagePut, UPLOADS_DIR } from "../storage";
 import { startBaileys, startCampaignProcessor } from "../baileys.service";
@@ -138,6 +145,38 @@ async function runMigrations() {
     } catch (err: any) {
       if (err?.code !== "ER_DUP_FIELDNAME") throw err;
     }
+    // Reservas online (shared/tarifas.ts + server/reservas.ts).
+    await conn.execute(`CREATE TABLE IF NOT EXISTS \`reservas\` (
+      \`id\` INT AUTO_INCREMENT NOT NULL PRIMARY KEY,
+      \`codigo\` VARCHAR(40) NOT NULL UNIQUE,
+      \`nombre\` VARCHAR(200) NOT NULL,
+      \`telefono\` VARCHAR(30) NOT NULL,
+      \`email\` VARCHAR(200) NULL,
+      \`personas\` INT NULL,
+      \`entrada\` VARCHAR(10) NOT NULL,
+      \`salida\` VARCHAR(10) NOT NULL,
+      \`dias\` INT NOT NULL,
+      \`importeCent\` INT NOT NULL,
+      \`concepto\` VARCHAR(100) NOT NULL,
+      \`estado\` ENUM('pendiente','pagada','cancelada','expirada','conflicto') NOT NULL DEFAULT 'pendiente',
+      \`aceptaNormas\` BOOLEAN NOT NULL DEFAULT FALSE,
+      \`stripeSessionId\` VARCHAR(255) NULL,
+      \`stripePaymentIntent\` VARCHAR(255) NULL,
+      \`pagadaAt\` TIMESTAMP NULL,
+      \`avisadaAt\` TIMESTAMP NULL,
+      \`createdAt\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      \`updatedAt\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+    )`);
+    await conn.execute(`CREATE TABLE IF NOT EXISTS \`reservaDias\` (
+      \`fecha\` VARCHAR(10) NOT NULL PRIMARY KEY,
+      \`reservaId\` INT NOT NULL,
+      \`expiraAt\` TIMESTAMP NULL
+    )`);
+    await conn.execute(`CREATE TABLE IF NOT EXISTS \`fechasEspeciales\` (
+      \`fecha\` VARCHAR(10) NOT NULL PRIMARY KEY,
+      \`motivo\` VARCHAR(100) NULL
+    )`);
+
     // Pausa de la IA cuando una persona contesta a mano (30 min).
     try {
       await conn.execute("ALTER TABLE `whatsappConversations` ADD COLUMN `aiPausedUntil` TIMESTAMP NULL");
@@ -192,6 +231,31 @@ async function startServer() {
     res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
     next();
   });
+  // Aviso de Stripe: necesita el cuerpo tal cual para comprobar la firma,
+  // así que va ANTES de express.json().
+  app.post("/api/stripe/webhook", express.raw({ type: "*/*", limit: "1mb" }), async (req, res) => {
+    const secreto = process.env.STRIPE_WEBHOOK_SECRET?.trim();
+    const cuerpo = Buffer.isBuffer(req.body) ? req.body.toString("utf8") : "";
+    if (!secreto || !firmaWebhookValida(cuerpo, req.headers["stripe-signature"] as string | undefined, secreto)) {
+      res.status(400).json({ error: "Firma no válida" });
+      return;
+    }
+    try {
+      const evento = JSON.parse(cuerpo);
+      const sesion = evento?.data?.object;
+      if (evento?.type === "checkout.session.completed" || evento?.type === "checkout.session.async_payment_succeeded") {
+        await confirmarPagoDeSesion(sesion);
+      } else if (evento?.type === "checkout.session.expired") {
+        await caducarReservaDeSesion(sesion);
+      }
+      res.json({ received: true });
+    } catch (err) {
+      // 500 → Stripe lo reintenta más tarde.
+      console.error("[Stripe] Error procesando el aviso:", err);
+      res.status(500).json({ error: "Error procesando el aviso" });
+    }
+  });
+
   app.use(express.json({ limit: "1mb" }));
   app.use(express.urlencoded({ limit: "1mb", extended: true }));
 
@@ -306,6 +370,11 @@ async function startServer() {
       console.error("[Baileys] Failed to start:", err)
     );
     startCampaignProcessor();
+    // Reservas: fechas especiales por defecto y repaso de las no pagadas.
+    sembrarFechasEspeciales().catch((err) => console.error("[Reservas] Fechas especiales:", err));
+    setInterval(() => {
+      repasarReservasPendientes().catch((err) => console.error("[Reservas] Repaso:", err));
+    }, 5 * 60_000);
   });
 }
 

@@ -1,0 +1,322 @@
+/*
+ * CalendarioReservas — Villa Campito
+ * Calendario con el precio de cada día. Se toca el día de entrada y el último
+ * día de la estancia, se ve el precio al momento y se reserva y paga.
+ * Los precios salen de shared/tarifas.ts (los mismos que cobra el servidor).
+ */
+
+import { useMemo, useState } from "react";
+import { ChevronLeft, ChevronRight, Loader2, MessageCircle, CalendarCheck, Info } from "lucide-react";
+import { trpc } from "@/lib/trpc";
+import {
+  cotizar,
+  etiquetaDia,
+  diaSemana,
+  sumarDias,
+  temporadaDe,
+  fechaLarga,
+  miles,
+  euros,
+  HORA_ENTRADA,
+  HORA_SALIDA,
+  type Cotizacion,
+} from "@shared/tarifas";
+import FormularioReserva from "./FormularioReserva";
+import { enlaceWhatsappConsulta } from "./whatsappReserva";
+
+const MESES = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"];
+const DIAS_CABECERA = ["LU", "MA", "MI", "JU", "VI", "SA", "DO"];
+
+
+function pad(n: number) {
+  return String(n).padStart(2, "0");
+}
+
+/** Días del mes con huecos delante para empezar en lunes. */
+function celdasMes(anio: number, mes: number): Array<string | null> {
+  const primero = `${anio}-${pad(mes)}-01`;
+  const hueco = (diaSemana(primero) + 6) % 7;
+  const total = new Date(anio, mes, 0).getDate();
+  const celdas: Array<string | null> = Array.from({ length: hueco }, () => null);
+  for (let d = 1; d <= total; d++) celdas.push(`${anio}-${pad(mes)}-${pad(d)}`);
+  return celdas;
+}
+
+/**
+ * Al tocar el primer día se propone ya la estancia mínima: en agosto la semana
+ * entera (si es lunes) y en temporada alta el fin de semana de 2 días.
+ */
+function finPropuesto(dia: string): string {
+  const t = temporadaDe(dia);
+  if (!t) return dia;
+  const ds = diaSemana(dia);
+  if (t.precios.soloSemanas && ds === 1) return sumarDias(dia, 6);
+  const finde = ds === 5 || ds === 6 || ds === 0;
+  const suelto = ds === 5 ? t.precios.viernes : ds === 6 ? t.precios.sabado : ds === 0 ? t.precios.domingo : null;
+  if (finde && suelto == null && t.precios.finde2 != null) {
+    if (ds === 5 || ds === 6) return sumarDias(dia, 1);
+  }
+  return dia;
+}
+
+export default function CalendarioReservas() {
+  const { data, isLoading, isError, refetch } = trpc.reservas.disponibilidad.useQuery(undefined, {
+    staleTime: 30_000,
+  });
+
+  const hoy = new Date();
+  const [mes, setMes] = useState(hoy.getMonth() + 1);
+  const [anio, setAnio] = useState(hoy.getFullYear());
+  const [inicio, setInicio] = useState<string | null>(null);
+  const [fin, setFin] = useState<string | null>(null);
+  const [completo, setCompleto] = useState(false);
+  const [formAbierto, setFormAbierto] = useState(false);
+
+  const ocupados = useMemo(() => new Set(data?.ocupados ?? []), [data]);
+  const especiales = useMemo(() => new Set(data?.especiales ?? []), [data]);
+  const primerDia = data?.primerDiaReservable ?? "9999-12-31";
+
+  const cotizacion: Cotizacion | null = useMemo(() => {
+    if (!inicio || !fin || !data) return null;
+    return cotizar(inicio, fin, { ocupados, especiales, primerDiaReservable: primerDia });
+  }, [inicio, fin, data, ocupados, especiales, primerDia]);
+
+  if (isLoading) {
+    return (
+      <div className="bg-white border border-[oklch(0.9_0.005_250)] p-5 sm:p-6 flex items-center justify-center min-h-[320px]">
+        <Loader2 className="w-6 h-6 animate-spin text-[oklch(0.5_0.01_250)]" />
+      </div>
+    );
+  }
+  if (isError || !data) {
+    return (
+      <div className="bg-white border border-[oklch(0.9_0.005_250)] p-5 sm:p-6 min-h-[200px] flex flex-col items-center justify-center gap-3 text-center text-sm text-[oklch(0.4_0.01_250)]">
+        No se ha podido cargar la disponibilidad.
+        <button onClick={() => refetch()} className="underline">Reintentar</button>
+        <span>o escríbenos por WhatsApp al 640 723 374.</span>
+      </div>
+    );
+  }
+
+  const celdas = celdasMes(anio, mes);
+  const anterior = () => (mes === 1 ? (setMes(12), setAnio(anio - 1)) : setMes(mes - 1));
+  const siguiente = () => (mes === 12 ? (setMes(1), setAnio(anio + 1)) : setMes(mes + 1));
+  const esMesActualOAnterior = anio < hoy.getFullYear() || (anio === hoy.getFullYear() && mes <= hoy.getMonth() + 1);
+
+  const tocarDia = (dia: string) => {
+    if (!inicio || completo || dia < inicio) {
+      setInicio(dia);
+      setFin(finPropuesto(dia));
+      setCompleto(false);
+      return;
+    }
+    setFin(dia);
+    setCompleto(true);
+  };
+
+  const limpiar = () => {
+    setInicio(null);
+    setFin(null);
+    setCompleto(false);
+  };
+
+  return (
+    <div className="bg-white border border-[oklch(0.9_0.005_250)] p-4 sm:p-6">
+      {/* Mes */}
+      <div className="flex items-center justify-between mb-4">
+        <button
+          onClick={anterior}
+          disabled={esMesActualOAnterior}
+          className="p-2 hover:bg-[oklch(0.97_0.005_80)] transition-colors rounded disabled:opacity-30"
+          aria-label="Mes anterior"
+        >
+          <ChevronLeft className="w-5 h-5 text-[oklch(0.28_0.07_245)]" />
+        </button>
+        <h4 className="font-heading text-lg font-semibold text-[oklch(0.28_0.07_245)]">
+          {MESES[mes - 1]} {anio}
+        </h4>
+        <button onClick={siguiente} className="p-2 hover:bg-[oklch(0.97_0.005_80)] transition-colors rounded" aria-label="Mes siguiente">
+          <ChevronRight className="w-5 h-5 text-[oklch(0.28_0.07_245)]" />
+        </button>
+      </div>
+
+      <div className="grid grid-cols-7 gap-1 mb-1">
+        {DIAS_CABECERA.map((d) => (
+          <div key={d} className="text-center text-[10px] font-bold text-[oklch(0.5_0.01_250)] uppercase py-1">
+            {d}
+          </div>
+        ))}
+      </div>
+
+      {/* Días */}
+      <div className="grid grid-cols-7 gap-1">
+        {celdas.map((dia, i) => {
+          if (!dia) return <div key={`h${i}`} />;
+          const numero = Number(dia.slice(8));
+          const pasado = dia < primerDia;
+          const ocupado = ocupados.has(dia);
+          const seleccionado = !!inicio && !!fin && dia >= inicio && dia <= fin;
+          const extremo = dia === inicio || dia === fin;
+          const et = etiquetaDia(dia, especiales);
+          const texto =
+            pasado || ocupado
+              ? ""
+              : et.tipo === "precio"
+              ? `${miles(et.importe)}€`
+              : et.tipo === "minimo2"
+              ? "mín 2"
+              : et.tipo === "semana"
+              ? "semana"
+              : "consulta";
+          const desactivado = pasado || ocupado;
+          return (
+            <button
+              key={dia}
+              type="button"
+              disabled={desactivado}
+              onClick={() => tocarDia(dia)}
+              aria-pressed={seleccionado}
+              aria-label={`${fechaLarga(dia)}${ocupado ? ", ocupado" : texto ? `, ${texto}` : ""}`}
+              className={`flex flex-col items-center justify-center rounded py-1.5 min-h-[46px] sm:min-h-[52px] transition-colors ${
+                ocupado
+                  ? "bg-red-500/10 text-red-500 line-through cursor-not-allowed"
+                  : pasado
+                  ? "text-[oklch(0.75_0.01_250)] cursor-not-allowed"
+                  : extremo
+                  ? "bg-[oklch(0.28_0.07_245)] text-white"
+                  : seleccionado
+                  ? "bg-[oklch(0.28_0.07_245)]/15 text-[oklch(0.28_0.07_245)]"
+                  : "text-[oklch(0.28_0.07_245)] hover:bg-[oklch(0.97_0.005_80)]"
+              }`}
+            >
+              <span className="text-sm font-semibold leading-none">{numero}</span>
+              {texto && (
+                <span
+                  className={`mt-1 text-[9px] sm:text-[10px] leading-none ${
+                    extremo ? "text-white/85" : et.tipo === "consultar" ? "text-[oklch(0.6_0.12_60)]" : "text-[oklch(0.5_0.01_250)]"
+                  }`}
+                >
+                  {texto}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Leyenda */}
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 mt-4 pt-3 border-t border-[oklch(0.9_0.005_250)] text-[11px] text-[oklch(0.5_0.01_250)]">
+        <span>Precio por día</span>
+        <span>· mín 2: fin de semana de 2 días</span>
+        <span>· semana: de lunes a lunes</span>
+        <span>· consulta: precio especial</span>
+        <span className="text-red-500 line-through">ocupado</span>
+      </div>
+
+      {/* Resumen */}
+      <div className="mt-4">
+        {!inicio ? (
+          <p className="flex items-start gap-2 text-sm text-[oklch(0.4_0.01_250)] bg-[oklch(0.97_0.005_80)] p-3">
+            <Info className="w-4 h-4 mt-0.5 shrink-0 text-[oklch(0.72_0.15_60)]" />
+            Toca el día de entrada y después el último día de tu estancia.
+          </p>
+        ) : (
+          <ResumenSeleccion
+            cotizacion={cotizacion}
+            completo={completo}
+            onReservar={() => setFormAbierto(true)}
+            onLimpiar={limpiar}
+          />
+        )}
+      </div>
+
+      {cotizacion?.tipo === "precio" && (
+        <FormularioReserva
+          abierto={formAbierto}
+          onCerrar={() => setFormAbierto(false)}
+          cotizacion={cotizacion}
+          pagoOnline={data.pagoOnline}
+          onFechasOcupadas={() => {
+            setFormAbierto(false);
+            limpiar();
+            refetch();
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function ResumenSeleccion({
+  cotizacion,
+  completo,
+  onReservar,
+  onLimpiar,
+}: {
+  cotizacion: Cotizacion | null;
+  completo: boolean;
+  onReservar: () => void;
+  onLimpiar: () => void;
+}) {
+  if (!cotizacion) return null;
+  const n = cotizacion.dias.length;
+  return (
+    <div className="border border-[oklch(0.9_0.005_250)] p-4">
+      <div className="grid grid-cols-2 gap-3 text-sm">
+        <div>
+          <p className="text-[10px] font-bold uppercase tracking-wide text-[oklch(0.5_0.01_250)]">Entrada</p>
+          <p className="font-medium text-[oklch(0.28_0.07_245)] first-letter:uppercase">{fechaLarga(cotizacion.entrada).replace(/ de \d{4}$/, "")}</p>
+          <p className="text-xs text-[oklch(0.5_0.01_250)]">desde las {HORA_ENTRADA}</p>
+        </div>
+        <div>
+          <p className="text-[10px] font-bold uppercase tracking-wide text-[oklch(0.5_0.01_250)]">Salida</p>
+          <p className="font-medium text-[oklch(0.28_0.07_245)] first-letter:uppercase">{fechaLarga(cotizacion.salida).replace(/ de \d{4}$/, "")}</p>
+          <p className="text-xs text-[oklch(0.5_0.01_250)]">hasta las {HORA_SALIDA}</p>
+        </div>
+      </div>
+
+      {cotizacion.tipo === "precio" ? (
+        <>
+          <div className="flex items-end justify-between mt-4 pt-3 border-t border-[oklch(0.9_0.005_250)]">
+            <div className="text-sm text-[oklch(0.4_0.01_250)]">
+              {cotizacion.concepto}
+              <span className="block text-xs text-[oklch(0.55_0.01_250)]">
+                {cotizacion.concepto === `${n} días` ? "" : `${n} día${n === 1 ? "" : "s"}`}
+                {!completo && (cotizacion.concepto === `${n} días` ? "" : " · ") + "toca otro día para cambiar la salida"}
+              </span>
+            </div>
+            <p className="font-heading text-2xl font-bold text-[oklch(0.28_0.07_245)]">{euros(cotizacion.importe)}</p>
+          </div>
+          <button
+            type="button"
+            onClick={onReservar}
+            className="mt-4 w-full flex items-center justify-center gap-2 py-3.5 bg-[oklch(0.72_0.15_60)] hover:bg-[oklch(0.66_0.15_60)] text-white font-heading font-semibold uppercase tracking-wide text-sm transition-colors"
+          >
+            <CalendarCheck className="w-5 h-5" />
+            Reservar · {euros(cotizacion.importe)}
+          </button>
+        </>
+      ) : (
+        <div className="mt-4 pt-3 border-t border-[oklch(0.9_0.005_250)]">
+          <p className={`text-sm ${cotizacion.tipo === "no_disponible" ? "text-red-600" : "text-[oklch(0.4_0.01_250)]"}`}>
+            {cotizacion.motivo}
+          </p>
+          {cotizacion.tipo === "consultar" && (
+            <a
+              href={enlaceWhatsappConsulta(cotizacion)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="mt-3 w-full flex items-center justify-center gap-2 py-3.5 bg-[#25D366] hover:bg-[#20BD5A] text-white font-heading font-semibold uppercase tracking-wide text-sm transition-colors"
+            >
+              <MessageCircle className="w-5 h-5" />
+              Pedir precio por WhatsApp
+            </a>
+          )}
+        </div>
+      )}
+      <button type="button" onClick={onLimpiar} className="mt-3 w-full text-xs text-[oklch(0.5_0.01_250)] underline">
+        Elegir otras fechas
+      </button>
+    </div>
+  );
+}

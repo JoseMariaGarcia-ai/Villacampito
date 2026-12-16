@@ -205,3 +205,53 @@ export const campaignRecipients = mysqlTable("campaignRecipients", {
 });
 
 export type CampaignRecipient = typeof campaignRecipients.$inferSelect;
+/* ── Reservas online ── */
+
+/**
+ * Una reserva hecha en la web. Se crea «pendiente» al ir a pagar y pasa a
+ * «pagada» cuando Stripe confirma el cobro.
+ */
+export const reservas = mysqlTable("reservas", {
+  id: int("id").autoincrement().primaryKey(),
+  /** Código para la página de confirmación (no adivinable). */
+  codigo: varchar("codigo", { length: 40 }).notNull().unique(),
+  nombre: varchar("nombre", { length: 200 }).notNull(),
+  telefono: varchar("telefono", { length: 30 }).notNull(),
+  email: varchar("email", { length: 200 }),
+  personas: int("personas"),
+  /** Primer día de estancia (entrada a las 14:00), AAAA-MM-DD. */
+  entrada: varchar("entrada", { length: 10 }).notNull(),
+  /** Día de salida (a las 10:00), AAAA-MM-DD. */
+  salida: varchar("salida", { length: 10 }).notNull(),
+  dias: int("dias").notNull(),
+  /** Importe en céntimos de euro. */
+  importeCent: int("importeCent").notNull(),
+  concepto: varchar("concepto", { length: 100 }).notNull(),
+  estado: mysqlEnum("estado", ["pendiente", "pagada", "cancelada", "expirada", "conflicto"]).default("pendiente").notNull(),
+  aceptaNormas: boolean("aceptaNormas").default(false).notNull(),
+  stripeSessionId: varchar("stripeSessionId", { length: 255 }),
+  stripePaymentIntent: varchar("stripePaymentIntent", { length: 255 }),
+  pagadaAt: timestamp("pagadaAt"),
+  avisadaAt: timestamp("avisadaAt"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+
+export type Reserva = typeof reservas.$inferSelect;
+
+/**
+ * Días tomados por una reserva. Mientras se paga, el día queda apartado hasta
+ * `expiraAt`; una vez pagada, `expiraAt` es NULL y el día queda ocupado.
+ * La clave es la fecha: dos reservas no pueden tener el mismo día.
+ */
+export const reservaDias = mysqlTable("reservaDias", {
+  fecha: varchar("fecha", { length: 10 }).primaryKey(),
+  reservaId: int("reservaId").notNull(),
+  expiraAt: timestamp("expiraAt"),
+});
+
+/** Fechas con precio especial: no se reservan online, se consultan. */
+export const fechasEspeciales = mysqlTable("fechasEspeciales", {
+  fecha: varchar("fecha", { length: 10 }).primaryKey(),
+  motivo: varchar("motivo", { length: 100 }),
+});
