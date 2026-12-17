@@ -25,6 +25,9 @@ import {
 } from "../shared/tarifas";
 import { CAPACIDAD_PERSONAS } from "../shared/normas";
 import { normalizarTelefono } from "./whatsappUtil";
+import { PREFIJO_PROPIETARIO } from "./promptAgente";
+
+export { PREFIJO_PROPIETARIO };
 
 export const NOMBRE_ASISTENTE = "FlavIA";
 export const PRESENTACION = `¡Hola! Soy ${NOMBRE_ASISTENTE}, la asistente virtual de Villa Campito.`;
@@ -45,9 +48,10 @@ export const INSTRUCCIONES_AGENTE = `## Quién eres y cómo reservas (estas inst
 - Si una fecha da «consultar» (fechas especiales como Feria, Semana Santa o Navidad, o estancias largas), no des precio: dile que le pasas la consulta al propietario y que le escribirá.
 - RESERVAR: cuando quiera reservar, ofrécele las dos opciones en una frase: «Si quieres, te hago la reserva por aquí mismo y te mando el enlace de pago, o si lo prefieres puedes hacerla tú en la web: ${URL_RESERVAR}».
 - Para reservar por aquí necesitas: fechas de entrada y salida, nombre y apellidos, correo electrónico y número de personas (máximo ${CAPACIDAD_PERSONAS}). El teléfono es el de este WhatsApp (no lo pidas, salvo que la herramienta diga que falta).
-- Antes de crear la reserva, mándale en UN mensaje el resumen: fechas con las horas de entrada y salida, número de personas, importe total, que la reserva es firme y una vez reservada no hay devolución, y que debe aceptar las normas de la casa (${URL_NORMAS}). Termina preguntando si lo confirma. Solo cuando conteste que sí, llama a crear_reserva con el mismo importe del resumen.
+- Antes de crear la reserva, mándale en UN mensaje (sin nada más) el resumen: día de entrada y de salida con sus horas, número de personas, importe total, que la reserva es firme y una vez reservada no hay devolución, y que debe aceptar las normas de la casa (${URL_NORMAS}). Termina preguntando si lo confirma. Solo cuando conteste que sí, llama a crear_reserva con el mismo importe del resumen.
 - Al crear la reserva, el enlace de pago lo añade el sistema al final de tu mensaje: NO escribas tú ningún enlace de pago. Dile que tiene 30 minutos para pagar con tarjeta, que al pagar los días quedan bloqueados a su nombre y que le llegará la confirmación por WhatsApp y por correo, y que el día antes le escribiremos o llamaremos con las instrucciones de entrada.
-- Nunca digas que una reserva está hecha o confirmada hasta que haya pagado: antes del pago solo está «preparada».
+- Nunca digas que una reserva está hecha o confirmada hasta que haya pagado: antes del pago solo está «preparada». Si dice que ya ha pagado, mira «Reservas de este cliente»: si sale PAGADA, confírmaselo con su localizador; si no, dile que en cuanto llegue el pago le llega la confirmación por WhatsApp y correo.
+- Los mensajes que empiezan por «${PREFIJO_PROPIETARIO.trim()}» los ha escrito el propietario. Lo que haya acordado él (otro precio, otras condiciones, una excepción) manda: en ese caso no hagas tú la reserva, dile al cliente que se lo pasas al propietario para que la cierre con él.
 - Si una herramienta devuelve un error, explícaselo al cliente con tus palabras y ofrece una alternativa (otras fechas, la web o que le escriba el propietario). Nunca inventes un precio ni un enlace.`;
 
 /* ── Definición de las herramientas ── */
@@ -193,19 +197,49 @@ export function textoCalendario(desdeCrudo: unknown, hastaCrudo: unknown, ctx: C
   return lineas.join("\n");
 }
 
+function sinPuntosDeMiles(t: string): string {
+  return t.replace(/(\d)\.(?=\d{3}(?!\d))/g, "$1");
+}
+
+function contieneNumero(t: string, n: number): boolean {
+  const formas = Number.isInteger(n) ? [String(n)] : [n.toFixed(2).replace(".", ","), n.toFixed(2)];
+  return formas.some((f) => new RegExp(`(^|[^\\d,.])${f.replace(".", "\\.")}(,00)?([^\\d]|$)`).test(t));
+}
+
 /**
- * ¿Le ha enviado ya la asistente el resumen con las condiciones (reserva firme
- * sin devolución y normas) y el cliente ha contestado después? Es el freno de
- * crear_reserva: nunca se prepara un pago sin que el cliente las haya visto.
+ * Freno de crear_reserva: el ÚLTIMO mensaje de la asistente antes de la
+ * respuesta del cliente tiene que ser el resumen de ESTA reserva (importe,
+ * días de entrada y salida, sin devolución y normas) y no puede llevar ya un
+ * enlace de pago. Así un «sí» solo vale para lo que el cliente ha visto.
  */
-export function condicionesAceptadasEnHistorial(historial: Array<{ role: "user" | "assistant"; content: string }>): boolean {
-  let ultimoResumen = -1;
-  historial.forEach((m, i) => {
-    const t = m.content.toLowerCase();
-    if (m.role === "assistant" && t.includes("devoluci") && t.includes("normas")) ultimoResumen = i;
-  });
-  if (ultimoResumen < 0) return false;
-  return historial.slice(ultimoResumen + 1).some((m) => m.role === "user" && m.content.trim().length > 0);
+export function confirmoEsteResumen(
+  historial: Array<{ role: "user" | "assistant"; content: string }>,
+  d: { primerDia: string; ultimoDia: string; importe: number }
+): boolean {
+  let i = historial.length - 1;
+  while (i >= 0 && historial[i].role === "user") i--;
+  if (i === historial.length - 1 || i < 0) return false; // el cliente no ha contestado o no hay resumen
+  const resumen = historial[i].content;
+  if (resumen.startsWith(PREFIJO_PROPIETARIO)) return false;
+  const t = sinPuntosDeMiles(resumen.toLowerCase());
+  if (!/devoluci|reembols/.test(t) || !t.includes("normas")) return false;
+  if (t.includes("enlace de pago") || t.includes("checkout.stripe.com")) return false;
+  if (!contieneNumero(t, d.importe)) return false;
+  const diaEntrada = Number(d.primerDia.slice(8));
+  const diaSalida = Number(sumarDias(d.ultimoDia, 1).slice(8));
+  return contieneNumero(t, diaEntrada) && contieneNumero(t, diaSalida);
+}
+
+/** Pagos en curso y reservas pagadas del cliente, para la parte del system que no va en caché. */
+export function seccionReservasCliente(
+  lista: Array<{ localizador: string; estado: "pendiente" | "pagada"; entrada: string; salida: string; personas: number | null; importe: number }>
+): string {
+  if (!lista.length) return "\n\n## Reservas de este cliente\nNo tiene pagos en curso ni reservas pagadas por venir.";
+  const lineas = lista.map(
+    (r) =>
+      `- ${r.localizador}: ${r.estado === "pagada" ? "PAGADA (reserva confirmada)" : "PAGO EN CURSO, aún sin pagar (el enlace sigue abierto)"} · entrada ${fechaLarga(r.entrada)} a las ${HORA_ENTRADA}, salida ${fechaLarga(r.salida)} a las ${HORA_SALIDA}${r.personas ? ` · ${r.personas} personas` : ""} · ${euros(r.importe)}`
+  );
+  return `\n\n## Reservas de este cliente\n${lineas.join("\n")}\nSus días con pago en curso salen libres para él en las herramientas. Si pide otra vez el enlace de pago, llama a crear_reserva con los mismos datos y se le reenvía el mismo enlace.`;
 }
 
 export type DatosCrearReserva = {
@@ -244,6 +278,15 @@ export function consultarFechas(input: Entrada, ctx: ContextoCotizacion): string
   return textoCotizacion(cotizar(rango.primero, rango.ultimo, ctx), ctx);
 }
 
+/** Quita del texto del modelo cualquier enlace de pago de Stripe (lo pone el servidor). */
+export function quitarEnlacesDePago(t: string): string {
+  return t
+    .replace(/https?:\/\/(checkout|buy)\.stripe\.com\S*/g, "")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
 /** Texto que se añade al final del mensaje con el enlace de pago. */
 export function lineaEnlacePago(url: string, importe: number): string {
   return `💳 Enlace de pago (${euros(importe)}, válido 30 minutos):\n${url}`;
@@ -251,11 +294,28 @@ export function lineaEnlacePago(url: string, importe: number): string {
 
 /* ── Presentación de FlavIA (Reglamento de IA de la UE, art. 50) ── */
 
-const SALUDO_INICIAL = new RegExp("^\\s*¡?\\s*(hola|buenas(?: tardes| noches)?|buenos días)(?![a-záéíóúñ])[^!.\\n]{0,40}[!.,]?[\\s\\p{Extended_Pictographic}\\uFE0F]*", "iu");
+const SALUDO = /^\s*¡?\s*(hola|buenas tardes|buenas noches|buenas|buenos días)(?![a-záéíóúñ])/i;
+const NOMBRE_TRAS_SALUDO = /^,?\s+[A-ZÁÉÍÓÚÑ][a-záéíóúñ]+(?![a-záéíóúñ])/;
+const FIN_SALUDO = new RegExp("^\\s*[!.,]?[\\s\\uFE0F\\u200D\\u{1F300}-\\u{1FAFF}\\u{2600}-\\u{27BF}]*", "u");
+const PRIMERA_LETRA = new RegExp("^([¿¡\"«]*)(\\p{L})", "u");
+/** Palabras con mayúscula tras «Hola,» que no son un nombre. */
+const NO_SON_NOMBRE = new Set(
+  "sí si claro perfecto gracias muchas encantada el la los las lo te tenemos tengo por para qué que me mi un una ya hay esa ese esas esos desde con en de este esta estos estas aquí bienvenido bienvenida buenas buenos de cómo como mira".split(" ")
+);
 
-/** Quita un saludo inicial del modelo («¡Hola, Ana! ») cuando delante va la presentación. */
+/**
+ * Quita SOLO el saludo inicial del modelo y, si lo hay, el nombre que le sigue
+ * («¡Hola, Ana! », «Hola Ana 😊 »), cuando delante va la presentación. Nunca
+ * toca el resto de la frase.
+ */
 export function sinSaludoInicial(t: string): string {
-  return t.replace(SALUDO_INICIAL, "").trim();
+  const m = SALUDO.exec(t);
+  if (!m) return t.trim();
+  let resto = t.slice(m[0].length);
+  const nombre = NOMBRE_TRAS_SALUDO.exec(resto);
+  if (nombre && !NO_SON_NOMBRE.has(nombre[0].replace(/[,\s]/g, "").toLowerCase())) resto = resto.slice(nombre[0].length);
+  resto = resto.replace(FIN_SALUDO, "");
+  return resto.trim();
 }
 
 /** Primera respuesta de la IA en la conversación: empieza con la presentación de FlavIA. */
@@ -263,5 +323,7 @@ export function conPresentacion(t: string): string {
   if (t.includes(NOMBRE_ASISTENTE)) return t;
   const resto = sinSaludoInicial(t);
   if (!resto) return PRESENTACION;
-  return `${PRESENTACION} ${resto.charAt(0).toUpperCase()}${resto.slice(1)}`;
+  // Primera letra en mayúscula (saltando «¿» o «¡»).
+  const conMayuscula = resto.replace(PRIMERA_LETRA, (_, signos: string, letra: string) => signos + letra.toUpperCase());
+  return `${PRESENTACION} ${conMayuscula}`;
 }

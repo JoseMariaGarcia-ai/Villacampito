@@ -6,6 +6,9 @@
 // Si el texto se editó a mano no se toca: las instrucciones fijas de
 // agenteReservas.ts mandan igualmente sobre él.
 
+/** Así llegan a la IA los mensajes que escribe una persona (dueño o equipo). */
+export const PREFIJO_PROPIETARIO = "[Mensaje del propietario] ";
+
 export const REEMPLAZOS_PROMPT: Array<[string, string]> = [
   [
     "Eres el asistente virtual de Villa Campito,",

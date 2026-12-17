@@ -22,12 +22,14 @@ import {
   conPresentacion,
   consultarFechas,
   textoCalendario,
-  condicionesAceptadasEnHistorial,
+  confirmoEsteResumen,
+  seccionReservasCliente,
   datosCrearReserva,
   lineaEnlacePago,
+  quitarEnlacesDePago,
   type Entrada,
 } from "./agenteReservas";
-import { contextoCalendario, crearReservaYPago, cancelarReservaPendiente, ErrorReserva } from "./reservas";
+import { contextoCalendario, cotizarEnServidor, crearReservaYPago, cancelarReservaPendiente, reservasDelTelefono, ErrorReserva, type ReservaDelCliente } from "./reservas";
 import { stripeConfigurado } from "./stripe";
 import { sumarDias } from "../shared/tarifas";
 import { avisarSolicitudReservaWhatsapp } from "./avisosReserva";
@@ -44,10 +46,13 @@ const MAX_TOKENS = 1024;
 /** How many recent messages to include as context for Claude */
 const CONTEXT_MESSAGES = 20;
 /** Vueltas de herramientas como mucho en un mismo mensaje. */
-const MAX_VUELTAS = 6;
+const MAX_VUELTAS = 8;
+/** Solicitudes ya avisadas al dueño sin pago online (teléfono y fechas → hora), para no repetir. */
+const solicitudesAvisadas = new Map<string, number>();
 
 /** Reserva preparada en este turno (para mandar el enlace o soltarla si no sale). */
-export type ReservaDelTurno = { codigo: string; url: string; importe: number };
+/** `nueva`: creada en este turno (si su mensaje no sale, se suelta); si no, es un pago abierto que se reenvía. */
+export type ReservaDelTurno = { codigo: string; url: string; importe: number; nueva: boolean };
 
 export type RespuestaIA = { texto: string; reserva: ReservaDelTurno | null };
 
@@ -72,7 +77,7 @@ type Turno = {
   telefono: string | null;
   historial: MensajeClaude[];
   reserva: ReservaDelTurno | null;
-  avisoEnviado: boolean;
+  reservasCliente: ReservaDelCliente[];
 };
 
 /** Ejecuta una herramienta y devuelve el texto para la IA (con is_error si falla). */
@@ -80,9 +85,9 @@ async function ejecutarHerramienta(nombre: string, input: Entrada, turno: Turno)
   try {
     switch (nombre) {
       case "consultar_fechas":
-        return { texto: consultarFechas(input, await contextoCalendario()), error: false };
+        return { texto: consultarFechas(input, await contextoCalendario(turno.telefono)), error: false };
       case "ver_calendario":
-        return { texto: textoCalendario(input.desde, input.hasta, await contextoCalendario()), error: false };
+        return { texto: textoCalendario(input.desde, input.hasta, await contextoCalendario(turno.telefono)), error: false };
       case "crear_reserva":
         return await crearReserva(input, turno);
       default:
@@ -96,26 +101,51 @@ async function ejecutarHerramienta(nombre: string, input: Entrada, turno: Turno)
 
 async function crearReserva(input: Entrada, turno: Turno): Promise<{ texto: string; error: boolean }> {
   if (turno.reserva) return { texto: "Ya has preparado una reserva en este mensaje: no prepares otra.", error: true };
-  if (!condicionesAceptadasEnHistorial(turno.historial)) {
+  const d = datosCrearReserva(input, turno.telefono);
+  if ("error" in d) return { texto: d.error, error: true };
+  const salida = sumarDias(d.ultimoDia, 1);
+
+  // Pide otra vez el enlace de un pago que sigue abierto: se reenvía el mismo.
+  const abierta = turno.reservasCliente.find(
+    (r) => r.estado === "pendiente" && r.urlPago && r.entrada === d.primerDia && r.salida === salida && Math.round(r.importe * 100) === Math.round(d.importeVisto * 100)
+  );
+  if (abierta?.urlPago) {
+    turno.reserva = { codigo: "", url: abierta.urlPago, importe: abierta.importe, nueva: false };
+    return {
+      texto: `Ese pago (${abierta.localizador}) sigue abierto: se le reenvía el mismo enlace, que el sistema añade al final de tu mensaje. NO lo escribas.`,
+      error: false,
+    };
+  }
+
+  if (!confirmoEsteResumen(turno.historial, { primerDia: d.primerDia, ultimoDia: d.ultimoDia, importe: d.importeVisto })) {
     return {
       texto:
-        "Todavía no puedes crear la reserva: antes manda al cliente el resumen (fechas con horas, personas, importe, que la reserva es firme y sin devolución y el enlace a las normas) y espera a que conteste que lo confirma.",
+        "Todavía no puedes crear la reserva: tu ÚLTIMO mensaje tiene que ser el resumen de ESTA reserva (día de entrada y de salida con horas, personas, el importe exacto, que la reserva es firme y no hay devolución y el enlace a las normas) y el cliente tiene que haber contestado que lo confirma. Mándale ese resumen ahora.",
       error: true,
     };
   }
-  const d = datosCrearReserva(input, turno.telefono);
-  if ("error" in d) return { texto: d.error, error: true };
 
   if (!stripeConfigurado()) {
-    if (!turno.avisoEnviado) {
-      turno.avisoEnviado = true;
+    // Se comprueba antes, para no avisar al dueño de fechas ocupadas o de un precio que no es.
+    const cot = await cotizarEnServidor(d.primerDia, d.ultimoDia, d.telefono);
+    if (cot.tipo !== "precio") return { texto: `No se puede reservar así: ${cot.motivo}`, error: true };
+    if (Math.round(cot.importe * 100) !== Math.round(d.importeVisto * 100)) {
+      return { texto: `El precio real de esas fechas es ${cot.importe} €: corrige el resumen y vuelve a pedir confirmación.`, error: true };
+    }
+    const clave = `${d.telefono}|${d.primerDia}|${d.ultimoDia}`;
+    const ahora = Date.now();
+    solicitudesAvisadas.forEach((t, k) => {
+      if (ahora - t > 60 * 60_000) solicitudesAvisadas.delete(k);
+    });
+    if (!solicitudesAvisadas.has(clave)) {
+      solicitudesAvisadas.set(clave, ahora);
       await avisarSolicitudReservaWhatsapp({
         nombre: d.nombre,
         telefono: d.telefono,
         email: d.email,
         personas: d.personas,
         entrada: d.primerDia,
-        salida: sumarDias(d.ultimoDia, 1),
+        salida,
         importe: d.importeVisto,
         motivo: "El pago online aún no está activo: escríbele para cerrar la reserva.",
       }).catch((err) => console.error("[FlavIA] No se ha podido avisar al dueño:", err));
@@ -138,7 +168,7 @@ async function crearReserva(input: Entrada, turno: Turno): Promise<{ texto: stri
       aceptaNormas: true,
       importeVisto: d.importeVisto,
     });
-    turno.reserva = { codigo: r.codigo, url: r.url, importe: d.importeVisto };
+    turno.reserva = { codigo: r.codigo, url: r.url, importe: d.importeVisto, nueva: true };
     console.log(`[FlavIA] Reserva preparada por WhatsApp para +${d.telefono}: ${d.primerDia} a ${d.ultimoDia}, ${d.importeVisto} €`);
     return {
       texto:
@@ -157,13 +187,20 @@ async function crearReserva(input: Entrada, turno: Turno): Promise<{ texto: stri
  * se devuelve para que quien envía pueda soltarla si el mensaje no sale.
  */
 export async function generateReply(conversationId: number, incomingText: string): Promise<RespuestaIA> {
-  const [systemPrompt, knowledge, availability, history, conversacion, yaSePresento] = await Promise.all([
+  const conversacion = await getConversationById(conversationId);
+  const telefono = conversacion?.phone ?? null;
+  const [systemPrompt, knowledge, availability, history, yaSePresento, reservasCliente] = await Promise.all([
     getVillaPrompt(),
     getVillaKnowledge(),
     buildAvailabilitySection(),
     getMessagesForClaude(conversationId, CONTEXT_MESSAGES),
-    getConversationById(conversationId),
     iaContestoHacePoco(conversationId),
+    telefono
+      ? reservasDelTelefono(telefono).catch((err) => {
+          console.error("[FlavIA] No se han podido leer las reservas del cliente:", err);
+          return [] as ReservaDelCliente[];
+        })
+      : Promise.resolve([] as ReservaDelCliente[]),
   ]);
 
   // Últimos mensajes de la conversación; el que se contesta ya suele estar
@@ -177,32 +214,40 @@ export async function generateReply(conversationId: number, incomingText: string
     { type: "text", text: systemPrompt, cache_control: { type: "ephemeral" } },
     { type: "text", text: knowledge, cache_control: { type: "ephemeral" } },
     { type: "text", text: INSTRUCCIONES_AGENTE, cache_control: { type: "ephemeral" } },
-    // La fecha y la disponibilidad cambian: sin caché.
-    { type: "text", text: availability },
+    // La fecha, la disponibilidad y las reservas del cliente cambian: sin caché.
+    { type: "text", text: availability + (telefono ? seccionReservasCliente(reservasCliente) : "") },
   ].filter((b) => b.text && b.text.trim()) as unknown as Anthropic.TextBlockParam[];
   const tools = HERRAMIENTAS.map((t, i) =>
     i === HERRAMIENTAS.length - 1 ? ({ ...t, cache_control: { type: "ephemeral" } } as unknown as Anthropic.Tool) : t
   );
 
-  const turno: Turno = {
-    conversationId,
-    telefono: conversacion?.phone ?? null,
-    historial,
-    reserva: null,
-    avisoEnviado: false,
+  const turno: Turno = { conversationId, telefono, historial, reserva: null, reservasCliente };
+  const soltarSiNueva = async () => {
+    if (turno.reserva?.nueva) await cancelarReservaPendiente(turno.reserva.codigo).catch(() => undefined);
   };
 
   try {
     let textoFinal = "";
-    for (let vuelta = 0; ; vuelta++) {
-      if (vuelta >= MAX_VUELTAS) throw new Error("FlavIA ha usado demasiadas herramientas en un mensaje");
-      const response = await client.messages.create({ model: MODEL, max_tokens: MAX_TOKENS, system, tools, messages });
+    for (let vuelta = 0; vuelta < MAX_VUELTAS; vuelta++) {
+      // En la última vuelta se le obliga a contestar con texto.
+      const ultima = vuelta === MAX_VUELTAS - 1;
+      const response = await client.messages.create({
+        model: MODEL,
+        max_tokens: MAX_TOKENS,
+        system,
+        tools,
+        messages,
+        ...(ultima ? { tool_choice: { type: "none" } as unknown as Anthropic.MessageCreateParams["tool_choice"] } : {}),
+      });
 
-      if (response.stop_reason === "tool_use") {
+      const llamadas = response.content.filter((b): b is Anthropic.ToolUseBlock => b.type === "tool_use");
+      if (response.stop_reason === "max_tokens" && llamadas.length) {
+        throw new Error("Respuesta cortada a mitad de una herramienta");
+      }
+      if (response.stop_reason === "tool_use" && llamadas.length) {
         messages.push({ role: "assistant", content: response.content });
         const resultados: Anthropic.ToolResultBlockParam[] = [];
-        for (const b of response.content) {
-          if (b.type !== "tool_use") continue;
+        for (const b of llamadas) {
           const r = await ejecutarHerramienta(b.name, (b.input ?? {}) as Entrada, turno);
           resultados.push({ type: "tool_result", tool_use_id: b.id, content: r.texto, ...(r.error ? { is_error: true } : {}) });
         }
@@ -222,18 +267,19 @@ export async function generateReply(conversationId: number, incomingText: string
       break;
     }
 
-    let texto = textoFinal;
+    // Los enlaces de pago los pone SIEMPRE el servidor: el modelo podría
+    // recortarlos o copiar uno caducado del historial.
+    let texto = quitarEnlacesDePago(textoFinal);
     if (turno.reserva) {
-      // El enlace lo pone el servidor: el modelo podría recortarlo o inventarlo.
-      texto = texto.replace(/https?:\/\/checkout\.stripe\.com\S*/g, "").trim();
       if (!texto) texto = "Te he preparado la reserva. Tienes 30 minutos para pagar con tarjeta; al pagar, los días quedan bloqueados a tu nombre y te llega la confirmación por WhatsApp y por correo.";
       texto = `${texto}\n\n${lineaEnlacePago(turno.reserva.url, turno.reserva.importe)}`;
     }
+    if (!texto) throw new Error("Claude no ha devuelto texto");
     if (!yaSePresento) texto = conPresentacion(texto);
     return { texto, reserva: turno.reserva };
   } catch (err) {
     // Si se llegó a preparar una reserva y el mensaje no va a salir, se sueltan sus días.
-    if (turno.reserva) await cancelarReservaPendiente(turno.reserva.codigo).catch(() => undefined);
+    await soltarSiNueva();
     throw err;
   }
 }

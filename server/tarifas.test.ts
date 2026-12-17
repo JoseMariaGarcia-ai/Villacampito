@@ -245,3 +245,19 @@ describe("firma del webhook de Stripe", () => {
     expect(firmaWebhookValida(cuerpo, undefined, secreto, t)).toBe(false);
   });
 });
+
+describe("revisión de FlavIA: tarifas", () => {
+  it("una semana de lunes a lunes no lleva el texto del descuento entre semana", () => {
+    const c = cotizar("2027-07-05", "2027-07-11", ctx());
+    expect(c.tipo).toBe("precio");
+    if (c.tipo === "precio") expect(c.concepto).not.toContain("20 %");
+  });
+  it("un mínimo a mano en agosto no rompe la semana", () => {
+    const ajustes = new Map([["2026-08-05", { precio: null, minimo: 10 }]]);
+    expect(cotizar("2026-08-03", "2026-08-09", ctx({ ajustes }))).toMatchObject({ tipo: "precio", importe: 3500 });
+  });
+  it("«se alquila solo» en agosto sin precio sigue siendo semana", () => {
+    const ajustes = new Map([["2026-08-05", { precio: null, minimo: 1 }]]);
+    expect(textoMinimo("2026-08-05", new Set(), ajustes)).toMatch(/semanas completas/);
+  });
+});

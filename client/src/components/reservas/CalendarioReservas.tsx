@@ -159,7 +159,8 @@ export default function CalendarioReservas() {
   const lunesDeAgosto = (dia: string): string | null => {
     if (!temporadaDe(dia)?.precios.soloSemanas || especiales.has(dia)) return null;
     // Si el dueño lo deja alquilar solo, se comporta como un día normal.
-    if (ajustes.get(dia)?.minimo === 1) return null;
+    const aj = ajustes.get(dia);
+    if (aj?.minimo === 1 && aj.precio != null) return null;
     const lunes = sumarDias(dia, -((diaSemana(dia) + 6) % 7));
     return lunes >= primerDia && temporadaDe(lunes)?.precios.soloSemanas ? lunes : null;
   };

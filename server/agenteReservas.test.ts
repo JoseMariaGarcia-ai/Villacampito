@@ -3,7 +3,10 @@ import {
   rangoEstancia,
   consultarFechas,
   textoCalendario,
-  condicionesAceptadasEnHistorial,
+  confirmoEsteResumen,
+  seccionReservasCliente,
+  quitarEnlacesDePago,
+  PREFIJO_PROPIETARIO,
   datosCrearReserva,
   conPresentacion,
   sinSaludoInicial,
@@ -76,11 +79,30 @@ describe("FlavIA: ver_calendario", () => {
 });
 
 describe("FlavIA: freno de crear_reserva", () => {
-  it("exige el resumen con condiciones y una respuesta del cliente después", () => {
-    expect(condicionesAceptadasEnHistorial([{ role: "user", content: "quiero reservar" }])).toBe(false);
-    const resumen = { role: "assistant" as const, content: "Resumen... La reserva es firme y sin devolución. Normas: https://villacampito.com/#normas ¿Lo confirmas?" };
-    expect(condicionesAceptadasEnHistorial([{ role: "user", content: "hola" }, resumen])).toBe(false);
-    expect(condicionesAceptadasEnHistorial([{ role: "user", content: "hola" }, resumen, { role: "user", content: "Sí" }])).toBe(true);
+  const d = { primerDia: "2026-07-10", ultimoDia: "2026-07-11", importe: 1550 };
+  const resumen = {
+    role: "assistant" as const,
+    content: "Resumen: entrada el viernes 10 de julio a las 14:00 y salida el domingo 12 a las 10:00, 6 personas, 1.550 €. La reserva es firme y no hay devolución. Normas: https://villacampito.com/#normas ¿Lo confirmas?",
+  };
+  it("vale un sí justo después del resumen de esta reserva", () => {
+    expect(confirmoEsteResumen([{ role: "user", content: "hola" }, resumen, { role: "user", content: "Sí" }], d)).toBe(true);
+    // «reembolsable» también vale
+    const r2 = { ...resumen, content: resumen.content.replace("no hay devolución", "no es reembolsable") };
+    expect(confirmoEsteResumen([r2, { role: "user", content: "vale" }], d)).toBe(true);
+  });
+  it("sin resumen, sin respuesta o con otras fechas o importe no vale", () => {
+    expect(confirmoEsteResumen([{ role: "user", content: "quiero reservar" }], d)).toBe(false);
+    expect(confirmoEsteResumen([{ role: "user", content: "hola" }, resumen], d)).toBe(false);
+    expect(confirmoEsteResumen([resumen, { role: "user", content: "mejor el siguiente" }], { ...d, primerDia: "2026-07-17", ultimoDia: "2026-07-18" })).toBe(false);
+    expect(confirmoEsteResumen([resumen, { role: "user", content: "sí" }], { ...d, importe: 1500 })).toBe(false);
+  });
+  it("el resumen tiene que ser el último mensaje de la asistente", () => {
+    const enlace = { role: "assistant" as const, content: "Listo.\n\n💳 Enlace de pago (1.550 €, válido 30 minutos):\nhttps://checkout.stripe.com/c/pay/x" };
+    expect(confirmoEsteResumen([resumen, { role: "user", content: "sí" }, enlace, { role: "user", content: "gracias" }], d)).toBe(false);
+  });
+  it("un mensaje del propietario no cuenta como resumen", () => {
+    const dueño = { role: "assistant" as const, content: PREFIJO_PROPIETARIO + resumen.content };
+    expect(confirmoEsteResumen([dueño, { role: "user", content: "sí" }], d)).toBe(false);
   });
   it("valida los datos y usa el teléfono de la conversación", () => {
     const base = { dia_entrada: "2026-02-03", dia_salida: "2026-02-05", nombre: "Ana López", correo: "ana@ejemplo.com", personas: 4, importe: 400 };
@@ -93,6 +115,13 @@ describe("FlavIA: freno de crear_reserva", () => {
 });
 
 describe("FlavIA: presentación como asistente virtual", () => {
+  it("nunca se come la respuesta", () => {
+    expect(conPresentacion("Hola, ¿en qué fechas quieres venir?")).toBe(`${PRESENTACION} ¿En qué fechas quieres venir?`);
+    expect(conPresentacion("Hola Ana, el finde del 10 está libre.")).toBe(`${PRESENTACION} El finde del 10 está libre.`);
+    expect(conPresentacion("Hola Ana, sí: tenemos piscina y barbacoa")).toBe(`${PRESENTACION} Sí: tenemos piscina y barbacoa`);
+    expect(conPresentacion("Hola Ana 😊 Sí, tenemos piscina. ¿Qué fechas?")).toBe(`${PRESENTACION} Sí, tenemos piscina. ¿Qué fechas?`);
+    expect(conPresentacion("Hola, Sí, está libre.")).toBe(`${PRESENTACION} Sí, está libre.`);
+  });
   it("se presenta y quita el saludo del modelo", () => {
     expect(conPresentacion("¡Hola, Ana! 😊 Claro, te cuento.")).toBe(`${PRESENTACION} Claro, te cuento.`);
     expect(conPresentacion("Buenas tardes. El precio es 250 €.")).toBe(`${PRESENTACION} El precio es 250 €.`);
@@ -119,5 +148,20 @@ describe("FlavIA: prompt guardado puesto al día", () => {
     expect(texto).toContain("FlavIA");
     expect(texto).not.toContain("No confirmes ni bloquees");
     expect(corregirPrompt(texto).aplicados).toBe(0);
+  });
+});
+
+describe("FlavIA: reservas del cliente y enlaces", () => {
+  it("enseña los pagos en curso y las pagadas", () => {
+    const t = seccionReservasCliente([
+      { localizador: "VC-0007", estado: "pagada", entrada: "2026-07-10", salida: "2026-07-12", personas: 6, importe: 1550 },
+      { localizador: "VC-0008", estado: "pendiente", entrada: "2026-08-03", salida: "2026-08-10", personas: null, importe: 3500 },
+    ]);
+    expect(t).toContain("VC-0007: PAGADA");
+    expect(t).toContain("VC-0008: PAGO EN CURSO");
+    expect(seccionReservasCliente([])).toContain("No tiene pagos en curso");
+  });
+  it("quita los enlaces de pago que escriba el modelo", () => {
+    expect(quitarEnlacesDePago("Aquí tienes: https://checkout.stripe.com/c/pay/cs_123#abc\nGracias")).toBe("Aquí tienes:\nGracias");
   });
 });

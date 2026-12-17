@@ -195,7 +195,7 @@ export async function confirmarAlCliente(
   const { enviarAvisoWhatsapp } = await import("./baileys.service");
   const correo = correoVale(r);
   const [wa, email] = await Promise.all([
-    yaEnviado.wa ? Promise.resolve(true) : enviarAvisoWhatsapp(r.telefono, textoWhatsappCliente(r)),
+    yaEnviado.wa ? Promise.resolve(true) : enviarAvisoWhatsapp(r.telefono, textoWhatsappCliente(r), { guardarEnChat: true }),
     yaEnviado.email || !r.email
       ? Promise.resolve(yaEnviado.email)
       : enviarCorreo({ para: [r.email], asunto: correo.asunto, texto: correo.texto, html: correo.html }),

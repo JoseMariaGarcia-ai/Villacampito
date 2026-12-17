@@ -137,18 +137,25 @@ function mapaAjustes(lista: AjusteGuardado[]): Map<string, AjusteDia> {
 
 /* ── Disponibilidad ── */
 
-/** Días que no se pueden reservar: marcados a mano, reservas pagadas y días apartados. */
-export async function diasNoDisponibles(): Promise<Set<string>> {
+/**
+ * Días que no se pueden reservar: marcados a mano, reservas pagadas y días apartados.
+ * Con `telefonoPropio`, no cuentan los días apartados por un pago en curso de ese
+ * mismo teléfono (al volver a reservar, ese pago se cierra y sus días se sueltan).
+ */
+export async function diasNoDisponibles(telefonoPropio?: string | null): Promise<Set<string>> {
   const db = await getDb();
   if (!db) return new Set();
   const [manual, reservados] = await Promise.all([
     db.select({ fecha: occupiedDates.date }).from(occupiedDates),
     db
-      .select({ fecha: reservaDias.fecha })
+      .select({ fecha: reservaDias.fecha, telefono: reservas.telefono, estado: reservas.estado })
       .from(reservaDias)
+      .leftJoin(reservas, eq(reservas.id, reservaDias.reservaId))
       .where(sql`${reservaDias.expiraAt} IS NULL OR ${reservaDias.expiraAt} > NOW()`),
   ]);
-  return new Set([...manual.map((r) => r.fecha), ...reservados.map((r) => r.fecha)]);
+  const propios = (r: { telefono: string | null; estado: string | null }) =>
+    !!telefonoPropio && r.estado === "pendiente" && r.telefono === telefonoPropio;
+  return new Set([...manual.map((r) => r.fecha), ...reservados.filter((r) => !propios(r)).map((r) => r.fecha)]);
 }
 
 export async function disponibilidad() {
@@ -164,8 +171,8 @@ export async function disponibilidad() {
 }
 
 /** Días ocupados, fechas especiales y ajustes del panel, para cotizar o pintar el calendario. */
-export async function contextoCalendario(): Promise<ContextoCotizacion & { ajustes: Map<string, AjusteDia> }> {
-  const [ocupados, especiales, ajustes] = await Promise.all([diasNoDisponibles(), listarFechasEspeciales(), listarAjustes()]);
+export async function contextoCalendario(telefonoPropio?: string | null): Promise<ContextoCotizacion & { ajustes: Map<string, AjusteDia> }> {
+  const [ocupados, especiales, ajustes] = await Promise.all([diasNoDisponibles(telefonoPropio), listarFechasEspeciales(), listarAjustes()]);
   return {
     ocupados,
     especiales: new Set(especiales.map((e) => e.fecha)),
@@ -174,8 +181,16 @@ export async function contextoCalendario(): Promise<ContextoCotizacion & { ajust
   };
 }
 
-export async function cotizarEnServidor(primero: string, ultimo: string): Promise<Cotizacion> {
-  return cotizar(primero, ultimo, await contextoCalendario());
+export async function cotizarEnServidor(primero: string, ultimo: string, telefonoPropio?: string | null): Promise<Cotizacion> {
+  return cotizar(primero, ultimo, await contextoCalendario(telefonoPropio));
+}
+
+/** Comprueba fechas e importe; lanza el error que verá el cliente. */
+function exigirPrecio(cot: Cotizacion, importeVisto: number): asserts cot is Extract<Cotizacion, { tipo: "precio" }> {
+  if (cot.tipo !== "precio") throw new ErrorReserva(cot.tipo === "no_disponible" ? "CONFLICT" : "BAD_REQUEST", cot.motivo);
+  if (Math.round(cot.importe * 100) !== Math.round(importeVisto * 100)) {
+    throw new ErrorReserva("CONFLICT", `El precio de esas fechas es ${cot.importe} €. Revisa el resumen antes de pagar.`);
+  }
 }
 
 /* ── Crear la reserva e ir a pagar ── */
@@ -209,6 +224,11 @@ export async function crearReservaYPago(d: DatosReserva): Promise<{ url: string;
     throw new ErrorReserva("BAD_REQUEST", "Elige cuántas personas sois (máximo 8).");
   }
 
+  // Antes de tocar nada se comprueban fechas e importe (contando como libres
+  // los días que este mismo teléfono tiene apartados): un intento con datos
+  // malos nunca cierra los pagos abiertos de nadie.
+  exigirPrecio(await cotizarEnServidor(d.primerDia, d.ultimoDia, telefono), d.importeVisto);
+
   // Si el mismo cliente vuelve atrás desde el pago y lo intenta de nuevo, sus
   // pagos abiertos anteriores se cierran para que no le bloqueen sus propios días.
   await soltarPendientesDelTelefono(telefono);
@@ -216,10 +236,7 @@ export async function crearReservaYPago(d: DatosReserva): Promise<{ url: string;
   const { reserva, cot } = await enExclusiva(async () => {
     const db = await dbObligatoria();
     const cot = await cotizarEnServidor(d.primerDia, d.ultimoDia);
-    if (cot.tipo !== "precio") throw new ErrorReserva(cot.tipo === "no_disponible" ? "CONFLICT" : "BAD_REQUEST", cot.motivo);
-    if (Math.round(cot.importe * 100) !== Math.round(d.importeVisto * 100)) {
-      throw new ErrorReserva("CONFLICT", `El precio de esas fechas es ${cot.importe} €. Revisa el resumen antes de pagar.`);
-    }
+    exigirPrecio(cot, d.importeVisto);
 
     const codigo = randomBytes(16).toString("hex");
     const res = await db.insert(reservas).values({
@@ -649,6 +666,64 @@ export async function cancelarReservaPendiente(codigo: string) {
   // Se cierra el pago en Stripe antes de soltar los días (por si vuelve a la
   // pestaña del pago); si ya había pagado en otra pestaña, se confirma.
   await soltarPendiente(r, "cancelada");
+}
+
+/* ── Reservas de un teléfono (para FlavIA, la IA de WhatsApp) ── */
+
+export type ReservaDelCliente = {
+  localizador: string;
+  estado: "pendiente" | "pagada";
+  entrada: string;
+  salida: string;
+  personas: number | null;
+  importe: number;
+  /** Enlace de pago aún abierto (solo pendientes). */
+  urlPago: string | null;
+};
+
+/**
+ * Pagos en curso y reservas pagadas por venir de un teléfono. Los pendientes
+ * se miran en Stripe: si ya están pagados se confirman aquí mismo.
+ */
+export async function reservasDelTelefono(telefono: string): Promise<ReservaDelCliente[]> {
+  const db = await getDb();
+  if (!db) return [];
+  const hoy = hoyEnMadrid().iso;
+  const filas = await db
+    .select()
+    .from(reservas)
+    .where(and(eq(reservas.telefono, telefono), inArray(reservas.estado, ["pendiente", "pagada"])))
+    .orderBy(desc(reservas.createdAt))
+    .limit(10);
+  const lista: ReservaDelCliente[] = [];
+  for (let r of filas) {
+    let urlPago: string | null = null;
+    if (r.estado === "pendiente" && r.stripeSessionId && stripeConfigurado()) {
+      try {
+        const sesion = await leerSesionCheckout(r.stripeSessionId);
+        if (sesion.payment_status === "paid") {
+          r = (await confirmarPagoDeSesion(sesion)) ?? r;
+        } else if (sesion.status === "open") {
+          urlPago = sesion.url;
+        }
+      } catch (err) {
+        console.error(`[Reservas] No se ha podido mirar el pago de la reserva ${r.id}:`, err);
+      }
+    }
+    if (r.estado === "pendiente" && !urlPago) continue; // pago cerrado: ya no cuenta
+    if (r.estado !== "pendiente" && r.estado !== "pagada") continue;
+    if (r.salida < hoy) continue;
+    lista.push({
+      localizador: localizador(r),
+      estado: r.estado,
+      entrada: r.entrada,
+      salida: r.salida,
+      personas: r.personas ?? null,
+      importe: r.importeCent / 100,
+      urlPago,
+    });
+  }
+  return lista;
 }
 
 /* ── Panel ── */

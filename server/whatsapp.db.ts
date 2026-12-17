@@ -2,7 +2,7 @@ import { eq, desc, asc, like, and, gte, sql as rawSql } from "drizzle-orm";
 import { getDb } from "./db";
 import { normalizarTelefono } from "./whatsappUtil";
 import { corregirTarifas } from "./tarifasConocimiento";
-import { corregirPrompt } from "./promptAgente";
+import { corregirPrompt, PREFIJO_PROPIETARIO } from "./promptAgente";
 import {
   whatsappSessions,
   whatsappConversations,
@@ -61,7 +61,15 @@ export async function getOrCreateConversation(jid: string, name?: string, phone?
     .where(eq(whatsappConversations.jid, jid))
     .limit(1);
 
-  if (existing[0]) return existing[0];
+  if (existing[0]) {
+    // Conversaciones que empezaron sin teléfono (identificador oculto de WhatsApp):
+    // se completa en cuanto llega.
+    if (!existing[0].phone && phone) {
+      await db.update(whatsappConversations).set({ phone }).where(eq(whatsappConversations.id, existing[0].id));
+      return { ...existing[0], phone };
+    }
+    return existing[0];
+  }
 
   // Dos primeros mensajes a la vez de un número nuevo no deben chocar.
   await db
@@ -211,6 +219,19 @@ export async function getLastInboundMessageId(conversationId: number): Promise<n
   return rows[0]?.id ?? null;
 }
 
+/** Conversación más reciente de un teléfono (para guardar en ella el vale de la reserva). */
+export async function getConversationByPhone(phone: string): Promise<WhatsappConversation | null> {
+  const db = await getDb();
+  if (!db) return null;
+  const rows = await db
+    .select()
+    .from(whatsappConversations)
+    .where(eq(whatsappConversations.phone, phone))
+    .orderBy(desc(whatsappConversations.lastMessageAt))
+    .limit(1);
+  return rows[0] ?? null;
+}
+
 /** Conversación por su id (para saber el teléfono del cliente). */
 export async function getConversationById(id: number): Promise<WhatsappConversation | null> {
   const db = await getDb();
@@ -220,7 +241,7 @@ export async function getConversationById(id: number): Promise<WhatsappConversat
 }
 
 /**
- * ¿Ha contestado ya la IA en esta conversación en los últimos `dias` días?
+ * ¿Se ha presentado ya FlavIA en esta conversación en los últimos `dias` días?
  * Si no, la respuesta empieza con la presentación de FlavIA (Reglamento de IA
  * de la UE: quien habla con una IA tiene que saberlo).
  */
@@ -234,6 +255,7 @@ export async function iaContestoHacePoco(conversationId: number, dias = 30): Pro
       and(
         eq(whatsappMessages.conversationId, conversationId),
         eq(whatsappMessages.role, "outbound_ai"),
+        like(whatsappMessages.body, "%FlavIA%"),
         gte(whatsappMessages.createdAt, rawSql`DATE_SUB(NOW(), INTERVAL ${dias} DAY)` as any)
       )
     )
@@ -259,9 +281,11 @@ export async function getMessagesForClaude(
   limit = 20
 ): Promise<Array<{ role: "user" | "assistant"; content: string }>> {
   const msgs = await getMessages(conversationId, limit);
+  // Lo que escribe una persona (dueño o equipo) se marca para que la IA no lo
+  // tome como dicho por ella (ver agenteReservas.ts).
   return msgs.map((m) => ({
     role: m.role === "inbound" ? "user" : "assistant",
-    content: m.body,
+    content: m.role === "outbound_manual" && m.body?.trim() ? `${PREFIJO_PROPIETARIO}${m.body}` : m.body,
   }));
 }
 
