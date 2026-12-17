@@ -254,3 +254,13 @@ export async function avisarSolicitudReservaWhatsapp(d: {
   ]);
   return correo || whatsapp;
 }
+
+/** Aviso general al dueño por correo y WhatsApp (sincronización, conflictos…). */
+export async function avisarDueno(asunto: string, lineas: string[]): Promise<boolean> {
+  const { enviarAvisoWhatsapp } = await import("./baileys.service");
+  const [correo, whatsapp] = await Promise.all([
+    enviarCorreoAviso(asunto, lineas),
+    enviarAvisoWhatsapp(process.env.AVISO_WHATSAPP?.trim() || WHATSAPP_DUENO_POR_DEFECTO, [`*${asunto}*`, "", ...lineas].join("\n")),
+  ]);
+  return correo || whatsapp;
+}

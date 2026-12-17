@@ -89,7 +89,9 @@ export const appRouter = router({
     /** Public: get all occupied dates */
     getOccupiedDates: publicProcedure.query(async () => {
       const dates = await getAllOccupiedDates();
-      return { dates };
+      // Días que ocupa Booking (sincronización por iCal): se ven en el panel, pero no se liberan desde aquí.
+      const { diasDeBooking } = await import("./reservas");
+      return { dates, booking: await diasDeBooking() };
     }),
 
     /** Admin: verify password */
@@ -330,6 +332,36 @@ export const appRouter = router({
         await quitarFechasEspeciales(input.fechas);
         return { ok: true, total: input.fechas.length };
       }),
+
+    /** Panel: estado de la sincronización con Booking. */
+    sincronizacion: adminProcedure.query(async () => {
+      const { estadoSincronizacion } = await import("./sincronizacionBooking");
+      return estadoSincronizacion();
+    }),
+
+    /** Panel: guardar (o quitar) la dirección del calendario de Booking. */
+    guardarBooking: adminProcedure
+      .input(z.object({ url: z.string().trim().max(1000).nullable() }))
+      .mutation(async ({ input }) => {
+        const { guardarUrlBooking } = await import("./sincronizacionBooking");
+        const r = await guardarUrlBooking(input.url ? input.url : null);
+        if (!r.ok) throw new TRPCError({ code: "BAD_REQUEST", message: r.error ?? "No se ha podido guardar" });
+        return { ok: true };
+      }),
+
+    /** Panel: leer ya el calendario de Booking. */
+    sincronizarBooking: adminProcedure.mutation(async () => {
+      const { sincronizarBooking } = await import("./sincronizacionBooking");
+      const r = await sincronizarBooking();
+      if (!r.ok) throw new TRPCError({ code: "BAD_REQUEST", message: r.error ?? "No se ha podido leer Booking" });
+      return { ok: true, dias: r.dias ?? 0, aviso: r.aviso ?? null };
+    }),
+
+    /** Panel: quedarse como cierres propios los días cerrados a mano que también tenía Booking. */
+    mantenerCopiasBooking: adminProcedure.mutation(async () => {
+      const { mantenerCopiasCerradas } = await import("./sincronizacionBooking");
+      return { ok: true, dias: await mantenerCopiasCerradas() };
+    }),
   }),
 
   whatsapp: whatsappRouter,

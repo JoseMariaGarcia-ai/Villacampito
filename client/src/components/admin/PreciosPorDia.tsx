@@ -53,7 +53,10 @@ export default function PreciosPorDia({ password }: { password: string }) {
     [ajustesQ.data]
   );
   const especiales = useMemo(() => new Set((especialesQ.data?.fechas ?? []).map((f) => f.fecha)), [especialesQ.data]);
-  const ocupados = useMemo(() => new Set(ocupadosQ.data?.dates ?? []), [ocupadosQ.data]);
+  const ocupados = useMemo(
+    () => new Set([...(ocupadosQ.data?.dates ?? []), ...(ocupadosQ.data?.booking ?? [])]),
+    [ocupadosQ.data]
+  );
 
   const tocar = (dia: string) => {
     const nueva = seleccion.includes(dia) ? seleccion.filter((d) => d !== dia) : [...seleccion, dia].sort();

@@ -267,3 +267,44 @@ export const diaAjustes = mysqlTable("diaAjustes", {
   /** Días mínimos de la estancia que lo incluya (1 = se alquila solo; null = como la tabla). */
   minimo: int("minimo"),
 });
+
+/* ── Sincronización con Booking (iCal) ── */
+
+/** Noches ocupadas en otro canal (Booking), leídas de su calendario iCal. Se rehacen en cada sincronización. */
+export const calendarioExterno = mysqlTable("calendarioExterno", {
+  fecha: varchar("fecha", { length: 10 }).primaryKey(),
+  origen: varchar("origen", { length: 20 }).notNull(),
+  resumen: varchar("resumen", { length: 200 }),
+});
+
+/** Estado de la sincronización (una fila por canal: «booking»). */
+export const sincronizaciones = mysqlTable("sincronizaciones", {
+  id: varchar("id", { length: 20 }).primaryKey(),
+  /** Dirección del calendario de Booking (lleva una clave: no se enseña entera). */
+  url: text("url"),
+  /** Clave de la dirección del calendario que exporta la web. */
+  tokenExport: varchar("tokenExport", { length: 64 }),
+  ultimaSyncAt: timestamp("ultimaSyncAt"),
+  ultimoIntentoAt: timestamp("ultimoIntentoAt"),
+  ultimoError: varchar("ultimoError", { length: 500 }),
+  dias: int("dias"),
+  avisoErrorAt: timestamp("avisoErrorAt"),
+  /** Fechas en conflicto ya avisadas al dueño (separadas por comas). */
+  conflictosAvisados: text("conflictosAvisados"),
+  /** Cuándo se revisaron (una sola vez) los días cerrados a mano que también tenía Booking. */
+  copiasRevisadasAt: timestamp("copiasRevisadasAt"),
+  /** Última vez que Booking pidió el calendario de la web. */
+  exportPedidoAt: timestamp("exportPedidoAt"),
+  /** Huella de una lectura con muchas menos noches, pendiente de confirmar. */
+  caidaHuella: varchar("caidaHuella", { length: 64 }),
+});
+
+/**
+ * Días cerrados a mano en el panel que también tenía Booking al conectarlo
+ * (copias hechas a mano). No se exportan a Booking y se abren solos cuando
+ * Booking los libera. No se borra nada del panel al conectar.
+ */
+export const bookingCopias = mysqlTable("bookingCopias", {
+  fecha: varchar("fecha", { length: 10 }).primaryKey(),
+  creadoAt: timestamp("creadoAt").defaultNow().notNull(),
+});

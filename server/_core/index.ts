@@ -189,6 +189,41 @@ async function runMigrations() {
       \`precio\` INT NULL,
       \`minimo\` INT NULL
     )`);
+    // Sincronización con Booking por iCal.
+    await conn.execute(`CREATE TABLE IF NOT EXISTS \`calendarioExterno\` (
+      \`fecha\` VARCHAR(10) NOT NULL PRIMARY KEY,
+      \`origen\` VARCHAR(20) NOT NULL,
+      \`resumen\` VARCHAR(200) NULL
+    )`);
+    await conn.execute(`CREATE TABLE IF NOT EXISTS \`sincronizaciones\` (
+      \`id\` VARCHAR(20) NOT NULL PRIMARY KEY,
+      \`url\` TEXT NULL,
+      \`tokenExport\` VARCHAR(64) NULL,
+      \`ultimaSyncAt\` TIMESTAMP NULL,
+      \`ultimoIntentoAt\` TIMESTAMP NULL,
+      \`ultimoError\` VARCHAR(500) NULL,
+      \`dias\` INT NULL,
+      \`avisoErrorAt\` TIMESTAMP NULL,
+      \`conflictosAvisados\` TEXT NULL,
+      \`copiasRevisadasAt\` TIMESTAMP NULL,
+      \`exportPedidoAt\` TIMESTAMP NULL,
+      \`caidaHuella\` VARCHAR(64) NULL
+    )`);
+    for (const columna of [
+      "`copiasRevisadasAt` TIMESTAMP NULL",
+      "`exportPedidoAt` TIMESTAMP NULL",
+      "`caidaHuella` VARCHAR(64) NULL",
+    ]) {
+      try {
+        await conn.execute(`ALTER TABLE \`sincronizaciones\` ADD COLUMN ${columna}`);
+      } catch (e: any) {
+        if (e?.code !== "ER_DUP_FIELDNAME") console.warn("[DB] sincronizaciones:", e?.message ?? e);
+      }
+    }
+    await conn.execute(`CREATE TABLE IF NOT EXISTS \`bookingCopias\` (
+      \`fecha\` VARCHAR(10) NOT NULL PRIMARY KEY,
+      \`creadoAt\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`);
 
     // Pausa de la IA cuando una persona contesta a mano (30 min).
     try {
@@ -349,6 +384,23 @@ async function startServer() {
     })
   );
   // Un fichero subido o una ruta de la API que no existe es un 404, no la web.
+  // Calendario de la web para Booking («Importar calendario»): reservas pagadas y días cerrados.
+  app.get("/api/calendario/:clave.ics", async (req, res) => {
+    try {
+      const { calendarioParaBooking } = await import("../sincronizacionBooking");
+      const ics = /^[0-9a-f]{48}$/.test(req.params.clave) ? await calendarioParaBooking(req.params.clave) : null;
+      if (!ics) {
+        res.status(404).type("text/plain").send("No encontrado");
+        return;
+      }
+      res.setHeader("Cache-Control", "no-store");
+      res.type("text/calendar; charset=utf-8").send(ics);
+    } catch (err) {
+      console.error("[Booking] No se ha podido generar el calendario:", err);
+      res.status(500).type("text/plain").send("Error");
+    }
+  });
+
   app.use(["/api", "/uploads"], (_req, res) => {
     res.status(404).json({ error: "No encontrado" });
   });
@@ -388,6 +440,13 @@ async function startServer() {
     setInterval(() => {
       repasarReservasPendientes().catch((err) => console.error("[Reservas] Repaso:", err));
     }, 5 * 60_000);
+    // Calendario de Booking: al arrancar (con margen) y cada 15 minutos.
+    const leerBooking = () =>
+      import("../sincronizacionBooking")
+        .then((m) => m.sincronizarBooking())
+        .catch((err) => console.error("[Booking] Sincronización:", err));
+    setTimeout(leerBooking, 30_000);
+    setInterval(leerBooking, 15 * 60_000);
   });
 }
 

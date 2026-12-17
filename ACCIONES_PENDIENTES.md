@@ -90,6 +90,22 @@ Lo que hago yo:
 - Ojo: con la API, Meta cobra por las plantillas que se envían (las respuestas dentro de las
   24 horas desde el último mensaje del cliente no se pagan). Lo miramos antes de activar campañas.
 
+## 3c. Conectar la web con Booking (calendario en las dos direcciones)
+Ya está montado en la web: Booking pasa sus reservas a la web y la web pasa las suyas a Booking.
+Solo falta enlazarlo, una vez. **Hazlo en este orden:**
+- [ ] **De Booking a la web:** en Booking (extranet) → Tarifas y disponibilidad → Sincronizar
+      calendarios → «Exportar calendario» → copiar la dirección que acaba en `.ics`. En el panel
+      de la web → Reservas → «Sincronización con Booking» → pegarla y pulsar «Conectar».
+- [ ] Comprobar en ese mismo apartado que sale «Última lectura: …» y los días de Booking en azul
+      en el calendario del panel. En esa primera lectura, los días que habías cerrado a mano
+      copiando a Booking pasan solos a la sincronización (si Booking los libera, se abren solos).
+- [ ] **De la web a Booking:** en el panel, copiar la dirección «De la web a Booking» y pegarla en
+      Booking → Sincronizar calendarios → «Importar calendario» (nombre: «Web Villa Campito»).
+      Booking la lee cada pocas horas; las reservas pagadas en la web y los días que cierres a
+      mano en el panel quedan cerrados en Booking.
+- Te llegará un aviso si un mismo día queda reservado en los dos sitios, o si la web lleva más de
+  6 horas sin poder leer Booking. Esa dirección es privada: no la compartas.
+
 ## 4. Revisar y decidir
 - [x] Varios días entre semana: 20 % de descuento en esos días (decidido el 17/12/2026).
 - [ ] Revisar el resto de reglas de precio (abajo).

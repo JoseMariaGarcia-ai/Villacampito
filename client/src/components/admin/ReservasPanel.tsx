@@ -5,7 +5,7 @@
  */
 
 import { useState } from "react";
-import { Loader2, Trash2, Send, Star, UserCheck } from "lucide-react";
+import { Loader2, Trash2, Send, Star, UserCheck, RefreshCw, Copy, Link2 } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import PreciosPorDia from "./PreciosPorDia";
 import { diasEntre, euros, fechaCorta, esFechaValida, sumarDias } from "@shared/tarifas";
@@ -134,6 +134,8 @@ export default function ReservasPanel({ password }: { password: string }) {
         )}
       </section>
 
+      <SincronizacionBooking password={password} />
+
       <PreciosPorDia password={password} />
 
       <FechasEspeciales password={password} />
@@ -221,6 +223,168 @@ function FechasEspeciales({ password }: { password: string }) {
           </span>
         ))}
       </div>
+    </section>
+  );
+}
+
+function fechaHora(iso: string): string {
+  return new Date(iso).toLocaleString("es-ES", { timeZone: "Europe/Madrid", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+}
+
+/** Conectar el calendario con Booking (iCal en los dos sentidos). */
+function SincronizacionBooking({ password }: { password: string }) {
+  const utils = trpc.useUtils();
+  const estado = trpc.reservas.sincronizacion.useQuery({ password }, { refetchInterval: 60_000 });
+  const refrescar = () => {
+    utils.reservas.sincronizacion.invalidate();
+    utils.reservas.disponibilidad.invalidate();
+  };
+  const guardar = trpc.reservas.guardarBooking.useMutation({
+    onSuccess: () => {
+      setUrl("");
+      refrescar();
+    },
+    onError: refrescar,
+  });
+  const sincronizar = trpc.reservas.sincronizarBooking.useMutation({
+    onSuccess: () => {
+      refrescar();
+      setTimeout(() => sincronizar.reset(), 6000);
+    },
+    onError: refrescar,
+  });
+  const mantener = trpc.reservas.mantenerCopiasBooking.useMutation({ onSuccess: refrescar, onError: refrescar });
+  const [url, setUrl] = useState("");
+  const [copiado, setCopiado] = useState(false);
+  const e = estado.data;
+
+  const copiar = async () => {
+    if (!e?.urlExport) return;
+    try {
+      await navigator.clipboard.writeText(e.urlExport);
+      setCopiado(true);
+      setTimeout(() => setCopiado(false), 2000);
+    } catch {
+      /* el texto se puede copiar a mano */
+    }
+  };
+  const error = guardar.error?.message || sincronizar.error?.message || mantener.error?.message;
+
+  return (
+    <section>
+      <h2 className="font-semibold text-gray-800 mb-1 flex items-center gap-2">
+        <Link2 className="w-4 h-4 text-[#003580]" /> Sincronización con Booking
+      </h2>
+      <p className="text-sm text-gray-500 mb-3">
+        Los días ocupados en Booking se cierran solos en la web (se revisa cada 15 minutos) y las reservas de la web se
+        cierran en Booking.
+      </p>
+      {estado.isLoading ? (
+        <Loader2 className="w-5 h-5 animate-spin text-gray-400" />
+      ) : (
+        <div className="space-y-4">
+          <div className="border border-gray-200 rounded-lg p-3">
+            <p className="text-sm font-medium text-gray-800">1. De Booking a la web</p>
+            {e?.conectado ? (
+              <div className="mt-1 text-sm text-gray-600 space-y-1">
+                <p>
+                  Conectado: <span className="font-mono text-xs break-all">{e.urlBooking}</span>
+                </p>
+                <p>
+                  {e.ultimaSync ? `Última lectura: ${fechaHora(e.ultimaSync)} · ${e.dias ?? 0} noches ocupadas en Booking` : "Aún no se ha leído."}
+                </p>
+                {e.ultimoError && <p className="text-red-600">Último error: {e.ultimoError}</p>}
+                {e.copias.length > 0 && (
+                  <div className="mt-2 rounded-lg bg-blue-50 border border-blue-100 p-2 text-xs text-gray-700">
+                    <p>
+                      Estos días los tenías cerrados a mano y Booking también los tiene ocupados:{" "}
+                      {e.copias.map((f) => fechaCorta(f)).join(", ")}. Se toman como copia de Booking: no se le mandan
+                      y se abrirán solos en la web cuando Booking los libere.
+                    </p>
+                    <button
+                      type="button"
+                      disabled={mantener.isPending}
+                      onClick={() => {
+                        if (window.confirm("¿Dejar esos días cerrados en la web aunque Booking los libere?")) mantener.mutate({ password });
+                      }}
+                      className="mt-1 underline text-[#003580] disabled:opacity-50"
+                    >
+                      Son cierres míos: mantenerlos cerrados
+                    </button>
+                  </div>
+                )}
+                <div className="flex flex-wrap gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => sincronizar.mutate({ password })}
+                    disabled={sincronizar.isPending}
+                    className="inline-flex items-center gap-1.5 bg-[oklch(0.28_0.07_245)] text-white px-3 py-1.5 rounded-lg text-sm disabled:opacity-50"
+                  >
+                    <RefreshCw className={`w-4 h-4 ${sincronizar.isPending ? "animate-spin" : ""}`} /> Leer Booking ahora
+                  </button>
+                  <button
+                    type="button"
+                    disabled={guardar.isPending}
+                    onClick={() => {
+                      if (window.confirm("¿Desconectar Booking? Sus días dejarán de cerrarse en la web.")) guardar.mutate({ password, url: null });
+                    }}
+                    className="text-sm text-gray-500 underline disabled:opacity-50"
+                  >
+                    Desconectar
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <p className="mt-1 text-sm text-gray-500">
+                En la extranet de Booking: Tarifas y disponibilidad → Sincronizar calendarios → Exportar calendario. Copia
+                la dirección y pégala aquí.
+              </p>
+            )}
+            <form
+              onSubmit={(ev) => {
+                ev.preventDefault();
+                if (url.trim()) guardar.mutate({ password, url: url.trim() });
+              }}
+              className="mt-2 flex flex-col sm:flex-row gap-2"
+            >
+              <input
+                value={url}
+                onChange={(ev) => setUrl(ev.target.value)}
+                placeholder="https://ical.booking.com/v1/export?t=…"
+                className="flex-1 border border-gray-200 rounded-lg px-3 py-2 text-sm"
+              />
+              <button
+                type="submit"
+                disabled={!url.trim() || guardar.isPending}
+                className="bg-[oklch(0.28_0.07_245)] text-white px-4 py-2 rounded-lg text-sm disabled:opacity-50"
+              >
+                {guardar.isPending ? "Conectando…" : e?.conectado ? "Cambiar" : "Conectar"}
+              </button>
+            </form>
+          </div>
+
+          <div className="border border-gray-200 rounded-lg p-3">
+            <p className="text-sm font-medium text-gray-800">2. De la web a Booking</p>
+            <p className="mt-1 text-sm text-gray-500">
+              En Booking: Sincronizar calendarios → Importar calendario. Pega esta dirección (es privada: no la compartas).
+            </p>
+            {e?.urlExport && (
+              <div className="mt-2 flex flex-col sm:flex-row gap-2">
+                <input readOnly value={e.urlExport} onFocus={(ev) => ev.currentTarget.select()} className="flex-1 border border-gray-200 rounded-lg px-3 py-2 text-xs font-mono bg-gray-50" />
+                <button type="button" onClick={copiar} className="inline-flex items-center justify-center gap-1.5 border border-gray-300 px-3 py-2 rounded-lg text-sm">
+                  <Copy className="w-4 h-4" /> {copiado ? "Copiada" : "Copiar"}
+                </button>
+              </div>
+            )}
+          </div>
+          {error && <p className="text-xs text-red-600">{error}</p>}
+          {sincronizar.data && (
+            <p className={`text-xs ${sincronizar.data.aviso ? "text-amber-700" : "text-green-700"}`}>
+              Leído: {sincronizar.data.dias} noches ocupadas en Booking.{sincronizar.data.aviso ? ` ${sincronizar.data.aviso}` : ""}
+            </p>
+          )}
+        </div>
+      )}
     </section>
   );
 }

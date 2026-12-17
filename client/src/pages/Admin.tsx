@@ -21,10 +21,13 @@ function toDateStr(y: number, m: number, d: number) { return `${y}-${pad(m + 1)}
 function AdminCalendar({
   password,
   occupiedDates,
+  bookingDates = [],
   onRefresh,
 }: {
   password: string;
   occupiedDates: string[];
+  /** Días ocupados en Booking: se ven, pero se liberan en Booking, no aquí. */
+  bookingDates?: string[];
   onRefresh: () => void;
 }) {
   const today = new Date();
@@ -34,6 +37,7 @@ function AdminCalendar({
   const [mode, setMode] = useState<"add" | "remove">("add");
 
   const occupiedSet = useMemo(() => new Set(occupiedDates), [occupiedDates]);
+  const bookingSet = useMemo(() => new Set(bookingDates), [bookingDates]);
 
   const addMutation = trpc.calendar.addDates.useMutation({
     onSuccess: () => { setSelected(new Set()); onRefresh(); },
@@ -125,11 +129,13 @@ function AdminCalendar({
           const day = i + 1;
           const dateStr = toDateStr(year, month, day);
           const isOccupied = occupiedSet.has(dateStr);
+          const enBooking = bookingSet.has(dateStr);
           const isSelected = selected.has(dateStr);
           const isToday = dateStr === todayStr;
-          const canSelect = mode === "add" ? !isOccupied : isOccupied;
+          const canSelect = mode === "add" ? !isOccupied && !enBooking : isOccupied;
 
           let bgClass = "bg-white hover:bg-gray-50";
+          if (enBooking && !isOccupied) bgClass = "bg-[#003580] text-white";
           if (isOccupied && !isSelected) bgClass = "bg-red-400 text-white";
           if (isSelected && mode === "add") bgClass = "bg-red-500 text-white";
           if (isSelected && mode === "remove") bgClass = "bg-green-500 text-white";
@@ -140,10 +146,11 @@ function AdminCalendar({
               onClick={() => canSelect && toggleDay(dateStr)}
               disabled={!canSelect}
               className={`relative aspect-square flex items-center justify-center text-sm rounded-lg transition-all ${bgClass} ${
-                !canSelect ? "opacity-40 cursor-not-allowed" : "cursor-pointer"
+                !canSelect ? (enBooking && !isOccupied ? "cursor-not-allowed" : "opacity-40 cursor-not-allowed") : "cursor-pointer"
               } ${isToday ? "ring-2 ring-blue-400" : ""}`}
             >
               {day}
+              {enBooking && <span className="absolute inset-x-0 bottom-0.5 text-center text-[8px] leading-none opacity-90">Booking</span>}
             </button>
           );
         })}
@@ -152,6 +159,9 @@ function AdminCalendar({
       <div className="flex flex-wrap gap-4 mt-4 text-xs text-gray-500">
         <span className="flex items-center gap-1"><span className="w-3 h-3 rounded bg-white border border-gray-200" /> Libre</span>
         <span className="flex items-center gap-1"><span className="w-3 h-3 rounded bg-red-400 border border-red-500" /> Ocupado</span>
+        {bookingSet.size > 0 && (
+          <span className="flex items-center gap-1"><span className="w-3 h-3 rounded bg-[#003580]" /> Ocupado en Booking (se cambia en Booking)</span>
+        )}
         <span className="flex items-center gap-1"><span className="w-3 h-3 rounded ring-2 ring-blue-400" /> Hoy</span>
         {mode === "add" && <span className="flex items-center gap-1"><span className="w-3 h-3 rounded bg-red-500" /> Seleccionado (marcar)</span>}
         {mode === "remove" && <span className="flex items-center gap-1"><span className="w-3 h-3 rounded bg-green-500" /> Seleccionado (liberar)</span>}
@@ -820,6 +830,7 @@ export default function Admin() {
                 <AdminCalendar
                   password={password}
                   occupiedDates={data?.dates ?? []}
+                  bookingDates={data?.booking ?? []}
                   onRefresh={() => refetch()}
                 />
               )}
