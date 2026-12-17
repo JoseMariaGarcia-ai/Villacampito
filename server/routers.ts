@@ -89,7 +89,9 @@ export const appRouter = router({
     /** Public: get all occupied dates */
     getOccupiedDates: publicProcedure.query(async () => {
       const dates = await getAllOccupiedDates();
-      return { dates };
+      // Días que ocupa Booking (sincronización por iCal): se ven en el panel, pero no se liberan desde aquí.
+      const { diasDeBooking } = await import("./reservas");
+      return { dates, booking: await diasDeBooking() };
     }),
 
     /** Admin: verify password */

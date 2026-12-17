@@ -34,8 +34,29 @@ describe("iCal de Booking", () => {
     const ev = leerICal(t);
     expect(ev[0]).toMatchObject({ inicio: "2027-02-10", fin: "2027-02-11", resumen: "Una reserva muy larga" });
   });
-  it("no acepta algo que no es un calendario", () => {
+  it("no acepta algo que no es un calendario, ni cortado, ni con fechas raras", () => {
     expect(() => leerICal("<html>error</html>")).toThrow();
+    expect(() => leerICal("<html>BEGIN:VCALENDAR END:VCALENDAR</html>")).toThrow();
+    // Cortado a mitad: no puede abrir días.
+    expect(() => leerICal(BOOKING.split("\r\n").slice(0, 12).join("\r\n"))).toThrow();
+    // Fecha con otro formato: error, no un evento menos.
+    expect(() => leerICal("BEGIN:VCALENDAR\nBEGIN:VEVENT\nDTSTART;VALUE=DATE:2027-01-01\nEND:VEVENT\nEND:VCALENDAR")).toThrow();
+    // Un calendario vacío es válido (sin reservas).
+    expect(leerICal("BEGIN:VCALENDAR\nVERSION:2.0\nEND:VCALENDAR")).toEqual([]);
+  });
+  it("cancelados fuera, duración en días y cierres largos desde hoy", () => {
+    const t = [
+      "BEGIN:VCALENDAR",
+      "BEGIN:VEVENT", "DTSTART;VALUE=DATE:20270301", "DTEND;VALUE=DATE:20270303", "STATUS:CANCELLED", "END:VEVENT",
+      "BEGIN:VEVENT", "DTSTART;VALUE=DATE:20270310", "DURATION:P3D", "END:VEVENT",
+      "BEGIN:VEVENT", "DTSTART;VALUE=DATE:20250101", "DTEND;VALUE=DATE:20280101", "END:VEVENT",
+      "END:VCALENDAR",
+    ].join("\n");
+    const ev = leerICal(t);
+    expect(ev).toHaveLength(2);
+    expect(ev[0]).toMatchObject({ inicio: "2027-03-10", fin: "2027-03-13" });
+    // El cierre de 2025 a 2028 cuenta desde hoy, no se queda en las primeras 400 noches.
+    expect(nochesDeEventos([ev[1]], "2027-06-01").has("2027-06-01")).toBe(true);
   });
   it("ignora noches pasadas", () => {
     expect(nochesDeEventos(leerICal(BOOKING), "2027-04-30").size).toBe(2);
@@ -64,6 +85,8 @@ describe("dirección de Booking", () => {
     expect(urlBookingValida("https://booking.com.malo.net/x")).toBe(false);
     expect(urlBookingValida("https://169.254.169.254/")).toBe(false);
     expect(urlBookingValida("no es una url")).toBe(false);
+    expect(urlBookingValida("https://user:pw@ical.booking.com/x")).toBe(false);
+    expect(urlBookingValida("https://ical.booking.com:8443/x")).toBe(false);
   });
   it("no enseña la clave", () => {
     expect(urlEnmascarada("https://ical.booking.com/v1/export?t=secreto")).toBe("https://ical.booking.com/v1/export?…");

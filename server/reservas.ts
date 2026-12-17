@@ -147,8 +147,14 @@ export async function diasNoDisponibles(telefonoPropio?: string | null): Promise
   if (!db) return new Set();
   const [manual, externos, reservados] = await Promise.all([
     db.select({ fecha: occupiedDates.date }).from(occupiedDates),
-    // Noches ocupadas en Booking (sincronización por iCal).
-    db.select({ fecha: calendarioExterno.fecha }).from(calendarioExterno),
+    // Noches ocupadas en Booking (sincronización por iCal). Si la tabla fallara, no se cae la web.
+    db
+      .select({ fecha: calendarioExterno.fecha })
+      .from(calendarioExterno)
+      .catch((err) => {
+        console.error("[Booking] No se han podido leer los días de Booking:", err);
+        return [] as Array<{ fecha: string }>;
+      }),
     db
       .select({ fecha: reservaDias.fecha, telefono: reservas.telefono, estado: reservas.estado })
       .from(reservaDias)
@@ -162,6 +168,32 @@ export async function diasNoDisponibles(telefonoPropio?: string | null): Promise
     ...externos.map((r) => r.fecha),
     ...reservados.filter((r) => !propios(r)).map((r) => r.fecha),
   ]);
+}
+
+/** Noches ocupadas en Booking (las de la propia web que pudieran volver, no). */
+export async function diasDeBooking(): Promise<string[]> {
+  const db = await getDb();
+  if (!db) return [];
+  const filas = await db
+    .select({ fecha: calendarioExterno.fecha, resumen: calendarioExterno.resumen })
+    .from(calendarioExterno)
+    .catch(() => [] as Array<{ fecha: string; resumen: string | null }>);
+  return filas.map((f) => f.fecha).sort();
+}
+
+/** Días ocupados sin contar los pagos en curso: cerrados a mano, reservas pagadas y Booking. */
+export async function diasOcupadosFijos(): Promise<string[]> {
+  const db = await getDb();
+  if (!db) return [];
+  const [manual, externos, pagados] = await Promise.all([
+    db.select({ fecha: occupiedDates.date }).from(occupiedDates),
+    db
+      .select({ fecha: calendarioExterno.fecha })
+      .from(calendarioExterno)
+      .catch(() => [] as Array<{ fecha: string }>),
+    db.select({ fecha: reservaDias.fecha }).from(reservaDias).where(sql`${reservaDias.expiraAt} IS NULL`),
+  ]);
+  return Array.from(new Set([...manual, ...externos, ...pagados].map((r) => r.fecha))).sort();
 }
 
 export async function disponibilidad() {
@@ -437,8 +469,18 @@ export async function confirmarPagoDeSesion(sesion: SesionCheckout): Promise<Res
     const manuales = (
       await db.select({ fecha: occupiedDates.date }).from(occupiedDates).where(inArray(occupiedDates.date, dias))
     ).filter((x) => !yaSuyos.has(x.fecha));
+    // Días que Booking ha vendido o cerrado mientras se pagaba (menos lo que vuelva de la propia web).
+    const deBooking = (
+      await db
+        .select({ fecha: calendarioExterno.fecha, resumen: calendarioExterno.resumen })
+        .from(calendarioExterno)
+        .where(inArray(calendarioExterno.fecha, dias))
+    ).filter((x) => !/\(web\)/i.test(x.resumen ?? ""));
     if (!motivoConflicto && (deOtra.length > 0 || manuales.length > 0)) {
       motivoConflicto = "Pagada, pero esos días ya estaban ocupados. Hay que hablar con el cliente (cambiar fechas o devolver el pago).";
+    }
+    if (!motivoConflicto && deBooking.length > 0) {
+      motivoConflicto = "Pagada, pero mientras pagaba esos días se ocuparon en Booking. Hay que hablar con el cliente (cambiar fechas o devolver el pago).";
     }
 
     if (!motivoConflicto) {

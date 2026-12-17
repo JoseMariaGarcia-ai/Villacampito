@@ -244,8 +244,15 @@ function SincronizacionBooking({ password }: { password: string }) {
       setUrl("");
       refrescar();
     },
+    onError: refrescar,
   });
-  const sincronizar = trpc.reservas.sincronizarBooking.useMutation({ onSuccess: refrescar });
+  const sincronizar = trpc.reservas.sincronizarBooking.useMutation({
+    onSuccess: () => {
+      refrescar();
+      setTimeout(() => sincronizar.reset(), 6000);
+    },
+    onError: refrescar,
+  });
   const [url, setUrl] = useState("");
   const [copiado, setCopiado] = useState(false);
   const e = estado.data;
@@ -297,10 +304,11 @@ function SincronizacionBooking({ password }: { password: string }) {
                   </button>
                   <button
                     type="button"
+                    disabled={guardar.isPending}
                     onClick={() => {
                       if (window.confirm("¿Desconectar Booking? Sus días dejarán de cerrarse en la web.")) guardar.mutate({ password, url: null });
                     }}
-                    className="text-sm text-gray-500 underline"
+                    className="text-sm text-gray-500 underline disabled:opacity-50"
                   >
                     Desconectar
                   </button>

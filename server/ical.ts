@@ -18,7 +18,7 @@ function lineasDesplegadas(texto: string): string[] {
 
 /** «20270416» o «20270416T140000Z» → «2027-04-16» (o null si no es una fecha válida). */
 function fechaICal(valor: string): string | null {
-  const m = /^(\d{4})(\d{2})(\d{2})/.exec(valor.trim());
+  const m = /^(\d{4})(\d{2})(\d{2})(?:T\d{4,6}Z?)?$/.exec(valor.trim());
   if (!m) return null;
   const [a, mes, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
   const x = new Date(Date.UTC(a, mes - 1, d));
@@ -36,31 +36,56 @@ function desescapar(t: string): string {
   return t.replace(/\\n/gi, " ").replace(/\\([,;\\])/g, "$1").trim();
 }
 
-/** Lee los eventos de un calendario iCal. Lanza un error si no es un calendario. */
+/** «P3D», «P1W» → días (0 si no es una duración en días o semanas). */
+function diasDeDuracion(valor: string): number {
+  const m = /^P(?:(\d+)W)?(?:(\d+)D)?/.exec(valor.trim().toUpperCase());
+  if (!m) return 0;
+  return Number(m[1] ?? 0) * 7 + Number(m[2] ?? 0);
+}
+
+/**
+ * Lee los eventos de un calendario iCal. Es estricto a propósito: si algo no se
+ * entiende (calendario cortado, evento sin fecha legible), lanza un error en vez
+ * de devolver menos eventos, porque menos eventos abrirían días en la web.
+ */
 export function leerICal(texto: string): EventoICal[] {
-  if (!/BEGIN:VCALENDAR/i.test(texto)) throw new Error("La respuesta no es un calendario iCal");
+  const lineas = lineasDesplegadas(texto).map((l) => l.trim()).filter(Boolean);
+  if (!lineas.length || lineas[0].toUpperCase() !== "BEGIN:VCALENDAR") throw new Error("La respuesta no es un calendario iCal");
+  if (!lineas.some((l) => l.toUpperCase() === "END:VCALENDAR")) throw new Error("El calendario llega cortado");
   const eventos: EventoICal[] = [];
-  let actual: Partial<EventoICal> | null = null;
-  for (const linea of lineasDesplegadas(texto)) {
+  let actual: (Partial<EventoICal> & { duracion?: number; cancelado?: boolean; dtstartCrudo?: string }) | null = null;
+  for (const linea of lineas) {
     const dosPuntos = linea.indexOf(":");
     if (dosPuntos < 0) continue;
     const nombre = linea.slice(0, dosPuntos).split(";")[0].trim().toUpperCase();
     const valor = linea.slice(dosPuntos + 1);
-    if (nombre === "BEGIN" && valor.trim().toUpperCase() === "VEVENT") actual = {};
-    else if (nombre === "END" && valor.trim().toUpperCase() === "VEVENT") {
-      if (actual?.inicio) {
-        // Sin DTEND, un evento de día completo dura un día.
-        const fin = actual.fin && actual.fin > actual.inicio ? actual.fin : sumarDias(actual.inicio, 1);
+    if (nombre === "BEGIN" && valor.trim().toUpperCase() === "VEVENT") {
+      if (actual) throw new Error("Hay un evento sin cerrar en el calendario");
+      actual = {};
+    } else if (nombre === "END" && valor.trim().toUpperCase() === "VEVENT") {
+      if (!actual) continue;
+      if (!actual.inicio) throw new Error(`Hay un evento con una fecha que no se entiende (${actual.dtstartCrudo ?? "sin fecha"})`);
+      if (!actual.cancelado) {
+        // Sin DTEND: su duración o, si no la hay, un día.
+        const fin =
+          actual.fin && actual.fin > actual.inicio
+            ? actual.fin
+            : sumarDias(actual.inicio, Math.max(1, actual.duracion ?? 1));
         eventos.push({ inicio: actual.inicio, fin, uid: actual.uid ?? null, resumen: actual.resumen ?? null });
       }
       actual = null;
     } else if (actual) {
-      if (nombre === "DTSTART") actual.inicio = fechaICal(valor) ?? undefined;
-      else if (nombre === "DTEND") actual.fin = fechaICal(valor) ?? undefined;
+      if (nombre === "DTSTART") {
+        actual.dtstartCrudo = valor.trim().slice(0, 40);
+        actual.inicio = fechaICal(valor) ?? undefined;
+      } else if (nombre === "DTEND") actual.fin = fechaICal(valor) ?? undefined;
+      else if (nombre === "DURATION") actual.duracion = diasDeDuracion(valor);
+      else if (nombre === "STATUS") actual.cancelado = valor.trim().toUpperCase() === "CANCELLED";
       else if (nombre === "UID") actual.uid = valor.trim().slice(0, 200);
       else if (nombre === "SUMMARY") actual.resumen = desescapar(valor).slice(0, 200);
     }
   }
+  if (actual) throw new Error("El calendario termina con un evento sin cerrar");
   return eventos;
 }
 
@@ -68,9 +93,9 @@ export function leerICal(texto: string): EventoICal[] {
 export function nochesDeEventos(eventos: EventoICal[], desde: string): Map<string, string> {
   const noches = new Map<string, string>();
   for (const e of eventos) {
-    let f = e.inicio;
+    let f = e.inicio > desde ? e.inicio : desde;
     for (let k = 0; f < e.fin && k < MAX_NOCHES_EVENTO; k++, f = sumarDias(f, 1)) {
-      if (f >= desde && !noches.has(f)) noches.set(f, e.resumen ?? "");
+      if (!noches.has(f)) noches.set(f, e.resumen ?? "");
     }
   }
   return noches;
@@ -126,7 +151,13 @@ export function generarICal(bloques: Array<{ primero: string; ultimo: string; ui
 export function urlBookingValida(url: string): boolean {
   try {
     const u = new URL(url.trim());
-    return u.protocol === "https:" && (u.hostname === "booking.com" || u.hostname.endsWith(".booking.com"));
+    return (
+      u.protocol === "https:" &&
+      !u.username &&
+      !u.password &&
+      !u.port &&
+      (u.hostname === "booking.com" || u.hostname.endsWith(".booking.com"))
+    );
   } catch {
     return false;
   }
