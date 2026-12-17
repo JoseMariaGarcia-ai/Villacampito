@@ -35,6 +35,16 @@ Cloudflare te la reenvía a tu correo.
       Railway como `RESEND_API_KEY`; no la pegues en el chat, te la pido con un formulario seguro).
 
 **b) Cloudflare Email Routing (recibir en info@ y reenviar a tu correo)**
+- [ ] **Decidir (próximo día):** ¿lo configura Claude o lo haces tú?
+  - Si lo hace Claude: crear un token en Cloudflare → «My Profile» → «API Tokens» →
+    «Create Custom Token» con estos permisos: Zone · Zone · Read; Zone · DNS · Edit;
+    Zone · Zone Settings · Edit; Zone · Email Routing Rules · Edit; Account · Email Routing
+    Addresses · Edit. En «Zone Resources», solo villacampito.com. Dárselo por el formulario seguro
+    que te abre Claude (o en el entorno «Villacampito» → Edit → Network secrets, host
+    `api.cloudflare.com`, cabecera `Authorization: Bearer <token>`). Nunca en el chat.
+    Con ese token Claude activa Email Routing, crea la regla de info@ y pone los registros de Resend.
+    El enlace de verificación que Cloudflare manda a tu correo de iCloud lo tienes que pulsar tú.
+  - Si lo haces tú: los pasos de abajo.
 - [ ] Cloudflare → villacampito.com → Email → Email Routing → «Get started» / «Enable».
       Cloudflare añade solo sus registros MX y SPF del dominio raíz: aceptar.
 - [ ] «Destination addresses» → añadir tu correo de iCloud y pulsar el enlace de verificación
