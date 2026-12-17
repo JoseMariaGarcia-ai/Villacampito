@@ -165,7 +165,15 @@ export type EtiquetaDia =
 export function etiquetaDia(f: string, especiales: ReadonlySet<string>, ajustes: AjustesDias = SIN_AJUSTES): EtiquetaDia {
   const a = ajustes.get(f);
   const minimo = a?.minimo != null && a.minimo > 1 ? a.minimo : undefined;
-  if (a?.precio != null) return { tipo: "precio", importe: a.precio, minimo };
+  if (a?.precio != null) {
+    // Sin «se alquila solo», un día de agosto o de fin de semana de temporada alta
+    // sigue con su mínimo aunque tenga precio propio.
+    let m = minimo;
+    if (m == null && a.minimo !== 1 && !especiales.has(f) && noSeVendeSuelto(f)) {
+      m = temporadaDe(f)?.precios.soloSemanas ? 7 : 2;
+    }
+    return { tipo: "precio", importe: a.precio, minimo: m };
+  }
   if (especiales.has(f)) return { tipo: "consultar" };
   const t = temporadaDe(f);
   if (!t) return { tipo: "sin_tarifa" };
@@ -185,6 +193,34 @@ function precioSuelto(p: PreciosTemporada, ds: number): number | null {
   return ds === 5 ? p.viernes : ds === 6 ? p.sabado : ds === 0 ? p.domingo : p.entreSemana;
 }
 
+/**
+ * Lo que vale un día en la tabla aunque no se venda suelto: su precio suelto; en
+ * agosto, la séptima parte de la semana; en un fin de semana de temporada alta, su
+ * parte del pack (viernes y sábado, la mitad del de 2 días; domingo, lo que añade
+ * el de 3 días). Un precio a mano se cobra como diferencia sobre esto.
+ */
+function precioEquivalente(f: string, especiales: ReadonlySet<string>): number | null {
+  if (especiales.has(f)) return null;
+  const t = temporadaDe(f);
+  if (!t) return null;
+  const p = t.precios;
+  if (p.soloSemanas) return p.semana != null ? Math.round(p.semana / 7) : null;
+  const ds = diaSemana(f);
+  const suelto = precioSuelto(p, ds);
+  if (suelto != null) return suelto;
+  if (p.finde2 == null) return null;
+  if (ds === 5 || ds === 6) return Math.round(p.finde2 / 2);
+  if (ds === 0) return p.finde3 != null ? p.finde3 - p.finde2 : Math.round(p.finde2 / 2);
+  return null;
+}
+
+/** Día que la tabla no vende suelto (fin de semana de temporada alta, agosto). */
+function noSeVendeSuelto(f: string): boolean {
+  const t = temporadaDe(f);
+  if (!t) return false;
+  return t.precios.soloSemanas === true || precioSuelto(t.precios, diaSemana(f)) == null;
+}
+
 export const TEXTO_MINIMO_FINDE =
   "En esta fecha la reserva mínima es de 2 días: viernes y sábado, sábado y domingo, o de viernes a domingo.";
 export const TEXTO_SEMANAS_AGOSTO = "En agosto se reserva por semanas completas, de lunes a lunes.";
@@ -196,6 +232,7 @@ export function textoMinimo(f: string, especiales: ReadonlySet<string>, ajustes:
   const e = etiquetaDia(f, especiales, ajustes);
   if (e.tipo === "minimo2") return TEXTO_MINIMO_FINDE;
   if (e.tipo === "semana") return TEXTO_SEMANAS_AGOSTO;
+  if (e.tipo === "precio" && e.minimo) return e.minimo === 7 ? TEXTO_SEMANAS_AGOSTO : TEXTO_MINIMO_FINDE;
   return null;
 }
 
@@ -206,6 +243,7 @@ export function minimoDelDia(f: string, especiales: ReadonlySet<string>, ajustes
   const e = etiquetaDia(f, especiales, ajustes);
   if (e.tipo === "minimo2") return 2;
   if (e.tipo === "semana") return 7;
+  if (e.tipo === "precio" && e.minimo) return e.minimo;
   return 1;
 }
 
@@ -267,16 +305,14 @@ export function cotizar(primero: string, ultimo: string, ctx: ContextoCotizacion
   }
   const ok = (importe: number, concepto: string): Cotizacion => ({ tipo: "precio", importe, concepto, ...base });
 
-  // Precio de tabla de un día suelto (null si no se vende suelto).
-  const sueltoDeTabla = (d: string): number | null => {
-    const t = temporadaDe(d);
-    if (!t || t.precios.soloSemanas || ctx.especiales.has(d)) return null;
-    return precioSuelto(t.precios, diaSemana(d));
-  };
-  // Un precio a mano en un día que tiene precio de tabla funciona como subida o
-  // bajada sobre ese precio (así se mantienen los packs, la semana y el
-  // descuento). En un día sin precio suelto, el precio a mano manda y se cobra tal cual.
-  const esFijo = (d: string) => precioAMano(d) != null && sueltoDeTabla(d) == null;
+  // Un precio a mano funciona como subida o bajada sobre lo que vale ese día en
+  // la tabla (así se mantienen los packs, la semana, los mínimos y los
+  // descuentos). Se cobra tal cual («fijo») solo si el día no tiene valor de
+  // tabla (fecha especial, sin tarifa) o si el dueño lo deja alquilar solo en un
+  // día que la tabla no vende suelto.
+  const equivalente = (d: string) => precioEquivalente(d, ctx.especiales);
+  const esFijo = (d: string) =>
+    precioAMano(d) != null && (equivalente(d) == null || (noSeVendeSuelto(d) && ajustes.get(d)?.minimo === 1));
   const fijos = dias.filter(esFijo);
   const deTabla = dias.filter((d) => !esFijo(d));
 
@@ -297,16 +333,25 @@ export function cotizar(primero: string, ultimo: string, ctx: ContextoCotizacion
   // Diferencia de los precios a mano sobre el precio de tabla de su día.
   const ajuste = dias.reduce((acc, d) => {
     const m = precioAMano(d);
-    const t = sueltoDeTabla(d);
-    return m != null && t != null ? acc + (m - t) : acc;
+    const t = equivalente(d);
+    return m != null && t != null && !esFijo(d) ? acc + (m - t) : acc;
   }, 0);
 
   // Agosto: semanas completas de lunes a lunes; 2 o más semanas, 20 % de descuento.
   if (p.soloSemanas && p.semana != null && ds === 1 && n % 7 === 0) {
+    // Todos los precios a mano de la estancia cuentan como diferencia sobre la semana.
+    const ajusteSemanas = dias.reduce((acc, d) => {
+      const m = precioAMano(d);
+      const t = equivalente(d);
+      return m != null && t != null ? acc + (m - t) : acc;
+    }, 0);
     const semanas = n / 7;
-    if (semanas === 1) return ok(p.semana + ajuste, "Semana (lunes a lunes)");
+    if (semanas === 1) return ok(Math.max(0, p.semana + ajusteSemanas), "Semana (lunes a lunes)");
     const pct = Math.round(DESCUENTO_SEMANAS_AGOSTO * 100);
-    return ok(Math.round(semanas * p.semana * (1 - DESCUENTO_SEMANAS_AGOSTO)) + ajuste, `${semanas} semanas (lunes a lunes, −${pct} %)`);
+    return ok(
+      Math.max(0, Math.round(semanas * p.semana * (1 - DESCUENTO_SEMANAS_AGOSTO)) + ajusteSemanas),
+      `${semanas} semanas (lunes a lunes, −${pct} %)`
+    );
   }
   if (p.soloSemanas) {
     return {

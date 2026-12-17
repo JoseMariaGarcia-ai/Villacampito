@@ -13,9 +13,7 @@ export function enlaceWhatsappConsulta(c: Cotizacion): string {
     "Hola, quiero reservar Villa Campito:",
     `Entrada: ${fechaSinAnio(c.entrada)} (${c.entrada.slice(0, 4)}) a las ${HORA_ENTRADA}`,
     `Salida: ${fechaSinAnio(c.salida)} (${c.salida.slice(0, 4)}) a las ${HORA_SALIDA}`,
-    "¿Qué precio tendría?",
+    c.tipo === "precio" ? `${c.concepto}: ${euros(c.importe)}` : "¿Qué precio tendría?",
   ].join("\n");
   return `https://wa.me/${WHATSAPP_VILLA}?text=${encodeURIComponent(texto)}`;
 }
-
-/** Cuando el pago online no está activo: la reserva entera por WhatsApp. */

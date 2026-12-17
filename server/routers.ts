@@ -54,23 +54,19 @@ async function conErroresDeReserva<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
-/** Como mucho 6 reservas iniciadas por conexión y hora (que nadie aparte todo el calendario). */
+/** Como mucho 12 intentos de reserva por conexión y hora (que nadie aparte todo el calendario). */
 const reservasPorIp = new Map<string, number[]>();
 function limitarReservasPorIp(ip: string | undefined) {
   const clave = ip || "desconocida";
   const ahora = Date.now();
   const recientes = (reservasPorIp.get(clave) ?? []).filter((t) => ahora - t < 60 * 60_000);
-  reservasPorIp.set(clave, recientes);
-  if (recientes.length >= 6) {
+  if (recientes.length >= 12) {
+    reservasPorIp.set(clave, recientes);
     throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "Demasiados intentos. Escríbenos por WhatsApp y te ayudamos." });
   }
-}
-/** Solo cuentan los pagos que llegan a abrirse (un error del cliente no le gasta intentos). */
-function contarReservaPorIp(ip: string | undefined) {
-  const clave = ip || "desconocida";
-  const lista = reservasPorIp.get(clave) ?? [];
-  lista.push(Date.now());
-  reservasPorIp.set(clave, lista);
+  // Se apunta al entrar, antes de nada (así frena también las ráfagas a la vez).
+  recientes.push(ahora);
+  reservasPorIp.set(clave, recientes);
   if (reservasPorIp.size > 5000) reservasPorIp.clear();
 }
 
@@ -246,9 +242,7 @@ export const appRouter = router({
       )
       .mutation(async ({ input, ctx }) => {
         limitarReservasPorIp(ctx.req.ip);
-        const res = await conErroresDeReserva(() => crearReservaYPago({ ...input }));
-        contarReservaPorIp(ctx.req.ip);
-        return res;
+        return conErroresDeReserva(() => crearReservaYPago({ ...input }));
       }),
 
     /** Público: estado de una reserva (página de vuelta del pago). */

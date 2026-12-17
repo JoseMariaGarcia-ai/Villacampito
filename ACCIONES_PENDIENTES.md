@@ -58,6 +58,36 @@ Cloudflare te la reenvía a tu correo.
 - [ ] Mantener ese WhatsApp conectado (panel → WhatsApp). Si está desconectado, el mensaje se
       vuelve a intentar solo durante 48 horas; el correo sale igual.
 
+## 3b. Pasar WhatsApp de Baileys a la API oficial de Meta (coexistencia) — PRÓXIMAMENTE
+Objetivo: conectar el número de la villa (640 723 374) directamente con Meta por la API oficial
+(WhatsApp Cloud API) en modo **coexistencia**: el número sigue funcionando en la app de WhatsApp
+Business del móvil y, a la vez, el programa envía y recibe por la API. Cuando esté conectado y
+probado, se quita Baileys (la conexión actual por código QR, que se cae de vez en cuando).
+
+Lo que tienes que hacer tú (lo vemos juntos el día que lo montemos):
+- [ ] Que el número esté en la app **WhatsApp Business** (no en WhatsApp normal) y actualizada.
+- [ ] Cuenta de **Meta Business** (business.facebook.com) de la villa, a ser posible verificada.
+- [ ] En developers.facebook.com crear una app de tipo «Empresa» con el producto **WhatsApp** y
+      hacer el alta del número con la opción de **conectar un número de la app WhatsApp Business**
+      (coexistencia). Meta pide escanear un código desde la app del móvil y deja sincronizar
+      contactos y chats.
+- [ ] Darme por el formulario seguro (nunca en el chat): el **token permanente** de un usuario del
+      sistema con permisos de WhatsApp, el **identificador del número** (Phone number ID), el de la
+      **cuenta de WhatsApp Business** (WABA ID) y el **secreto de la app** (para comprobar la firma
+      de los avisos).
+
+Lo que hago yo:
+- Avisos de Meta (webhook) en el servidor para recibir los mensajes y pasarlos a la IA y al panel,
+  como ahora.
+- Envío de mensajes por la API: respuestas de la IA, mensajes del panel, campañas, el aviso de cada
+  reserva para ti y el vale para el cliente.
+- **Plantillas** para escribir a quien no ha escrito en las últimas 24 horas (Meta lo exige): el
+  vale de la reserva al cliente, el aviso de reserva para ti y las de campañas. Las redacto yo y tú
+  las das de alta o me das permiso para hacerlo; Meta las revisa antes de poder usarlas.
+- Probarlo en paralelo con Baileys y, cuando funcione, quitar Baileys.
+- Ojo: con la API, Meta cobra por las plantillas que se envían (las respuestas dentro de las
+  24 horas desde el último mensaje del cliente no se pagan). Lo miramos antes de activar campañas.
+
 ## 4. Revisar y decidir
 - [x] Varios días entre semana: 20 % de descuento en esos días (decidido el 17/12/2026).
 - [ ] Revisar el resto de reglas de precio (abajo).

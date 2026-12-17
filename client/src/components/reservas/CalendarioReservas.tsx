@@ -16,6 +16,7 @@ import {
   diasEntre,
   minimoDelDia,
   textoMinimo,
+  temporadaDe,
   fechaLarga,
   miles,
   euros,
@@ -137,6 +138,16 @@ export default function CalendarioReservas() {
       if (desde < primerDia || ocupados.has(desde)) break;
       if (cotizar(desde, dia, ctxCot).tipo === "precio") return true;
     }
+    // También como día de en medio (p. ej. un mínimo de 3 días con reservas a los lados).
+    for (let k = 1; k <= 5; k++) {
+      const desde = sumarDias(dia, -k);
+      if (desde < primerDia || ocupados.has(desde)) break;
+      for (let j = 1; k + j <= 6; j++) {
+        const hasta = sumarDias(dia, j);
+        if (ocupados.has(hasta)) break;
+        if (cotizar(desde, hasta, ctxCot).tipo === "precio") return true;
+      }
+    }
     return false;
   };
   const anterior = () => (mes === 1 ? (setMes(12), setAnio(anio - 1)) : setMes(mes - 1));
@@ -146,9 +157,11 @@ export default function CalendarioReservas() {
 
   /** Agosto (solo semanas): el lunes de la semana de ese día. */
   const lunesDeAgosto = (dia: string): string | null => {
-    if (etiquetaDia(dia, especiales, ajustes).tipo !== "semana" || ajustes.get(dia)) return null;
+    if (!temporadaDe(dia)?.precios.soloSemanas || especiales.has(dia)) return null;
+    // Si el dueño lo deja alquilar solo, se comporta como un día normal.
+    if (ajustes.get(dia)?.minimo === 1) return null;
     const lunes = sumarDias(dia, -((diaSemana(dia) + 6) % 7));
-    return lunes >= primerDia && etiquetaDia(lunes, especiales, ajustes).tipo === "semana" ? lunes : null;
+    return lunes >= primerDia && temporadaDe(lunes)?.precios.soloSemanas ? lunes : null;
   };
 
   const tocarDia = (dia: string) => {
@@ -158,7 +171,7 @@ export default function CalendarioReservas() {
       return;
     }
     // Agosto con una semana empezada: el último día se lleva al domingo de esa semana.
-    if (inicio && !completo && dia > inicio && lunesDeAgosto(inicio) === inicio) {
+    if (inicio && !completo && dia > inicio && lunesDeAgosto(inicio) === inicio && lunesDeAgosto(dia) !== null) {
       const domingo = sumarDias(dia, (7 - diaSemana(dia)) % 7);
       if (!diasEntre(inicio, domingo).some((d) => ocupados.has(d))) {
         setFin(domingo);
@@ -293,7 +306,7 @@ export default function CalendarioReservas() {
           <span className="w-3.5 h-3.5 rounded-sm bg-red-100 border border-red-300" /> Reservado
         </span>
         <span>mín 2: fin de semana de 2 días</span>
-        {Array.from(ajustes.values()).some((a) => (a.minimo ?? 0) > 1) && <span>«·3d»: mínimo 3 días</span>}
+        {Array.from(ajustes.values()).some((a) => (a.minimo ?? 0) > 1) && <span>«·Nd»: mínimo N días</span>}
         <span>semana: de lunes a lunes</span>
         <span>consulta: precio especial</span>
       </div>
@@ -311,6 +324,7 @@ export default function CalendarioReservas() {
             cotizacion={cotizacion}
             completo={completo}
             onReservar={() => setFormAbierto(true)}
+            pagoOnline={data.pagoOnline}
             onLimpiar={limpiar}
           />
         )}
@@ -334,12 +348,14 @@ export default function CalendarioReservas() {
 }
 
 function ResumenSeleccion({
+  pagoOnline,
   aviso,
   cotizacion,
   completo,
   onReservar,
   onLimpiar,
 }: {
+  pagoOnline: boolean;
   aviso: string | null;
   cotizacion: Cotizacion | null;
   completo: boolean;
@@ -349,7 +365,8 @@ function ResumenSeleccion({
   if (!cotizacion) return null;
   const n = cotizacion.dias.length;
   // El aviso del mínimo, salvo que el mensaje de abajo ya diga lo mismo.
-  const avisoVisible = aviso && !("motivo" in cotizacion && cotizacion.motivo === aviso) ? aviso : null;
+  // Si la selección ya no vale, su motivo (en rojo) dice lo mismo: no se repite.
+  const avisoVisible = aviso && cotizacion.tipo !== "no_disponible" ? aviso : null;
   return (
     <div className="border border-[oklch(0.9_0.005_250)] p-4">
       {avisoVisible && (
@@ -384,14 +401,33 @@ function ResumenSeleccion({
             </div>
             <p className="font-heading text-2xl font-bold text-[oklch(0.28_0.07_245)] whitespace-nowrap">{euros(cotizacion.importe)}</p>
           </div>
-          <button
-            type="button"
-            onClick={onReservar}
-            className="mt-4 w-full flex items-center justify-center gap-2 py-3.5 bg-[oklch(0.72_0.15_60)] hover:bg-[oklch(0.66_0.15_60)] text-white font-heading font-semibold uppercase tracking-wide text-sm transition-colors"
-          >
-            <CalendarCheck className="w-5 h-5" />
-            Reservar · {euros(cotizacion.importe)}
-          </button>
+          {pagoOnline ? (
+            <button
+              type="button"
+              onClick={onReservar}
+              className="mt-4 w-full flex items-center justify-center gap-2 py-3.5 bg-[oklch(0.72_0.15_60)] hover:bg-[oklch(0.66_0.15_60)] text-white font-heading font-semibold uppercase tracking-wide text-sm transition-colors"
+            >
+              <CalendarCheck className="w-5 h-5" />
+              Reservar · {euros(cotizacion.importe)}
+            </button>
+          ) : (
+            // Mientras no esté activo el pago online (falta la clave de Stripe).
+            <div className="mt-4">
+              <p className="text-sm text-[oklch(0.4_0.01_250)]">
+                La reserva con pago online estará activa muy pronto. Mientras tanto, escríbenos por WhatsApp con estas
+                fechas y te la confirmamos.
+              </p>
+              <a
+                href={enlaceWhatsappConsulta(cotizacion)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="mt-3 w-full flex items-center justify-center gap-2 py-3.5 bg-[#25D366] hover:bg-[#20BD5A] text-white font-heading font-semibold uppercase tracking-wide text-sm transition-colors"
+              >
+                <MessageCircle className="w-5 h-5" />
+                Reservar por WhatsApp
+              </a>
+            </div>
+          )}
         </>
       ) : (
         <div className="mt-4 pt-3 border-t border-[oklch(0.9_0.005_250)]">

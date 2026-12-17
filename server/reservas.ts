@@ -260,10 +260,19 @@ export async function crearReservaYPago(d: DatosReserva): Promise<{ url: string;
       expiraEnSeg: SESION_STRIPE_SEG,
     });
     const db = await dbObligatoria();
-    await db.update(reservas).set({ stripeSessionId: sesion.id }).where(eq(reservas.id, reserva.id));
+    const guardada = await db
+      .update(reservas)
+      .set({ stripeSessionId: sesion.id })
+      .where(and(eq(reservas.id, reserva.id), eq(reservas.estado, "pendiente")));
+    if (((guardada[0] as any)?.affectedRows ?? 0) !== 1) {
+      // Se canceló mientras se abría el pago (otra pestaña del mismo cliente): se cierra este pago.
+      await caducarSesionCheckout(sesion.id).catch(() => undefined);
+      throw new ErrorReserva("CONFLICT", "Has empezado otra reserva en otra pestaña. Sigue con esa o vuelve a elegir las fechas.");
+    }
     if (!sesion.url) throw new Error("Stripe no ha devuelto la dirección de pago");
     return { url: sesion.url, codigo: reserva.codigo };
   } catch (err) {
+    if (err instanceof ErrorReserva) throw err;
     console.error("[Reservas] No se ha podido abrir el pago:", err);
     // Si la sesión llegó a crearse, se cierra en Stripe antes de soltar los días.
     const db = await dbObligatoria();
@@ -481,6 +490,9 @@ async function confirmarClienteSiFalta(r: Reserva, forzar = false): Promise<{ wa
   if (confirmandoCliente.has(r.id)) return { wa: !!r.confirmacionWaAt, email: !!r.confirmacionEmailAt };
   confirmandoCliente.add(r.id);
   try {
+    // Se vuelve a leer: otra pasada (el repaso) pudo enviarlo mientras tanto.
+    const db0 = await dbObligatoria();
+    r = (await db0.select().from(reservas).where(eq(reservas.id, r.id)).limit(1))[0] ?? r;
     const ya = forzar ? { wa: false, email: false } : { wa: !!r.confirmacionWaAt, email: !!r.confirmacionEmailAt };
     const res = await confirmarAlCliente(r, ya);
     const db = await dbObligatoria();
@@ -539,7 +551,8 @@ export async function repasarReservasPendientes() {
   const viejas = await db
     .select()
     .from(reservas)
-    .where(and(eq(reservas.estado, "pendiente"), sql`${reservas.createdAt} < DATE_SUB(NOW(), INTERVAL ${APARTADO_MIN} MINUTE)`))
+    // El pago caduca a los 31 min: a los 32 ya se puede saber si se pagó, antes de que se suelte el apartado.
+    .where(and(eq(reservas.estado, "pendiente"), sql`${reservas.createdAt} < DATE_SUB(NOW(), INTERVAL 32 MINUTE)`))
     .limit(50);
   for (const r of viejas) {
     try {
