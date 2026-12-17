@@ -70,7 +70,7 @@ export default function Header() {
         </a>
 
         {/* Desktop Nav */}
-        <nav className="hidden lg:flex items-center gap-5 xl:gap-8">
+        <nav className="hidden xl:flex items-center gap-5 xl:gap-8">
           {NAV_ITEMS.map((item) => (
             <a
               key={item.href}
@@ -97,7 +97,7 @@ export default function Header() {
         </nav>
 
         {/* Mobile: Reservar siempre a la vista + menú */}
-        <div className="lg:hidden flex items-center gap-1">
+        <div className="xl:hidden flex items-center gap-1">
         <a
           href="#reservar"
           onClick={(e) => { e.preventDefault(); handleNavClick("#reservar"); }}
@@ -126,7 +126,7 @@ export default function Header() {
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -10 }}
             transition={{ duration: 0.2 }}
-            className="lg:hidden bg-white border-t border-[oklch(0.9_0.005_250)]"
+            className="xl:hidden bg-white border-t border-[oklch(0.9_0.005_250)]"
           >
             <nav className="container py-4 flex flex-col gap-2 max-h-[calc(100vh-64px)] overflow-y-auto">
               {NAV_ITEMS.map((item) => (

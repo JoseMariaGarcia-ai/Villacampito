@@ -12,6 +12,8 @@ export const HORA_SALIDA = "10:00";
 
 /** Descuento de los días entre semana (lunes a jueves) cuando la estancia tiene 2 o más. */
 export const DESCUENTO_ENTRE_SEMANA = 0.2;
+/** Descuento de agosto por reservar 2 o más semanas seguidas (decisión del dueño, 17/12/2026). */
+export const DESCUENTO_SEMANAS_AGOSTO = 0.2;
 
 /** Precios de una temporada, en euros. null = no se vende así (consultar). */
 export type PreciosTemporada = {
@@ -183,6 +185,20 @@ function precioSuelto(p: PreciosTemporada, ds: number): number | null {
   return ds === 5 ? p.viernes : ds === 6 ? p.sabado : ds === 0 ? p.domingo : p.entreSemana;
 }
 
+export const TEXTO_MINIMO_FINDE =
+  "En esta fecha la reserva mínima es de 2 días: viernes y sábado, sábado y domingo, o de viernes a domingo.";
+export const TEXTO_SEMANAS_AGOSTO = "En agosto se reserva por semanas completas, de lunes a lunes.";
+
+/** Aviso de reserva mínima de un día (null si se puede reservar suelto). */
+export function textoMinimo(f: string, especiales: ReadonlySet<string>, ajustes: AjustesDias = SIN_AJUSTES): string | null {
+  const a = ajustes.get(f);
+  if (a?.minimo != null) return a.minimo > 1 ? `En esta fecha la reserva mínima es de ${a.minimo} días.` : null;
+  const e = etiquetaDia(f, especiales, ajustes);
+  if (e.tipo === "minimo2") return TEXTO_MINIMO_FINDE;
+  if (e.tipo === "semana") return TEXTO_SEMANAS_AGOSTO;
+  return null;
+}
+
 /** Días mínimos de una estancia que empiece por `f` (para proponer la salida en el calendario). */
 export function minimoDelDia(f: string, especiales: ReadonlySet<string>, ajustes: AjustesDias = SIN_AJUSTES): number {
   const a = ajustes.get(f);
@@ -240,7 +256,7 @@ export function cotizar(primero: string, ultimo: string, ctx: ContextoCotizacion
     if (m != null && n < m) {
       return {
         tipo: "no_disponible",
-        motivo: `El ${fechaLarga(d).replace(/ de \d{4}$/, "")} se alquila con un mínimo de ${m} días.`,
+        motivo: `En esta fecha la reserva mínima es de ${m} días (el ${fechaLarga(d).replace(/ de \d{4}$/, "")}).`,
         ...base,
       };
     }
@@ -269,10 +285,6 @@ export function cotizar(primero: string, ultimo: string, ctx: ContextoCotizacion
     const total = dias.reduce((acc, d) => acc + (precioAMano(d) ?? 0), 0);
     return ok(total, n === 1 ? "Precio del día" : `${n} días`);
   }
-  if (n > 7) {
-    return { tipo: "consultar", motivo: "Para estancias de más de una semana, escríbenos y te damos precio.", ...base };
-  }
-
   const tarifas = new Set(deTabla.map((d) => temporadaDe(d)?.precios ?? null));
   if (tarifas.has(null)) {
     return { tipo: "consultar", motivo: "Aún no hay tarifas publicadas para esas fechas: escríbenos y te damos precio.", ...base };
@@ -289,16 +301,26 @@ export function cotizar(primero: string, ultimo: string, ctx: ContextoCotizacion
     return m != null && t != null ? acc + (m - t) : acc;
   }, 0);
 
-  // Semana completa de lunes a lunes.
-  if (n === 7 && ds === 1 && p.semana != null && (fijos.length === 0 || p.soloSemanas)) {
-    return ok(p.semana + ajuste, "Semana (lunes a lunes)");
+  // Agosto: semanas completas de lunes a lunes; 2 o más semanas, 20 % de descuento.
+  if (p.soloSemanas && p.semana != null && ds === 1 && n % 7 === 0) {
+    const semanas = n / 7;
+    if (semanas === 1) return ok(p.semana + ajuste, "Semana (lunes a lunes)");
+    const pct = Math.round(DESCUENTO_SEMANAS_AGOSTO * 100);
+    return ok(Math.round(semanas * p.semana * (1 - DESCUENTO_SEMANAS_AGOSTO)) + ajuste, `${semanas} semanas (lunes a lunes, −${pct} %)`);
   }
   if (p.soloSemanas) {
     return {
-      tipo: "consultar",
-      motivo: "En agosto solo se alquila por semanas completas, de lunes a lunes.",
+      tipo: "no_disponible",
+      motivo: "En agosto se reserva por semanas completas, de lunes a lunes.",
       ...base,
     };
+  }
+  if (n > 7) {
+    return { tipo: "consultar", motivo: "Para estancias de más de una semana, escríbenos y te damos precio.", ...base };
+  }
+  // Semana completa de lunes a lunes.
+  if (n === 7 && ds === 1 && p.semana != null && fijos.length === 0) {
+    return ok(p.semana + ajuste, "Semana (lunes a lunes)");
   }
 
   // Cada día a su precio y el fin de semana con su precio de pack (viernes a
@@ -338,7 +360,7 @@ export function cotizar(primero: string, ultimo: string, ctx: ContextoCotizacion
         };
       }
       if (n === 1 && p.finde2 != null && ajustes.get(d)?.minimo !== 1) {
-        return { tipo: "no_disponible", motivo: "En estas fechas el fin de semana es de 2 días como mínimo.", ...base };
+        return { tipo: "no_disponible", motivo: TEXTO_MINIMO_FINDE, ...base };
       }
       return {
         tipo: "consultar",
@@ -395,7 +417,11 @@ export function filasTarifa(p: PreciosTemporada): FilaTarifa[] {
   if (p.soloSemanas) {
     return [
       { type: "Semana (lunes a lunes)", price: precioTexto(p.semana!), note: "Solo semanas completas" },
-      { type: "Quincenas", price: "Consultar", note: "" },
+      {
+        type: "2 semanas (lunes a lunes)",
+        price: precioTexto(Math.round(2 * p.semana! * (1 - DESCUENTO_SEMANAS_AGOSTO))),
+        note: `−${Math.round(DESCUENTO_SEMANAS_AGOSTO * 100)} % (también en 3 o 4 semanas)`,
+      },
     ];
   }
   const filas: FilaTarifa[] = [];

@@ -89,7 +89,8 @@ export default function PreciosPorDia({ password }: { password: string }) {
         Pincha uno o varios días y cambia su precio o di si se alquila solo o con un mínimo de días. Los días con
         cambios salen con un punto naranja. Lo que no toques sigue la tabla de tarifas. Si cambias el precio de un día
         que tiene precio en la tabla, la diferencia se suma o se resta y se mantienen los packs de fin de semana, la
-        semana y el descuento entre semana.
+        semana y el descuento entre semana. Para alquilar días sueltos en agosto (o cambiar otra norma), selecciona esos días,
+        ponles precio y elige «Sí, se puede alquilar solo».
       </p>
 
       <div className="border border-gray-100 rounded-lg p-3">

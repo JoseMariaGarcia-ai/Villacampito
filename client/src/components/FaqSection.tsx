@@ -54,7 +54,11 @@ const PREGUNTAS: Array<{ p: string; r: React.ReactNode }> = [
   },
   {
     p: "¿Hay un mínimo de días?",
-    r: "Depende de la temporada. En temporada alta los fines de semana son de 2 días como mínimo y en agosto solo se alquila por semanas completas, de lunes a lunes. El calendario te lo indica en cada día.",
+    r: "Depende de la temporada. En temporada alta el fin de semana es de 2 días como mínimo (viernes y sábado, sábado y domingo o de viernes a domingo) y en agosto se reserva por semanas completas, de lunes a lunes. El calendario te lo indica al elegir el día.",
+  },
+  {
+    p: "¿Hay descuentos?",
+    r: "Sí: si reservas 2 o más días entre semana (de lunes a jueves), esos días tienen un 20 % de descuento. Y en agosto, reservando 2 semanas o más, también un 20 % de descuento. El calendario te da el precio final al momento.",
   },
   {
     p: "¿Cuántas personas pueden alojarse?",

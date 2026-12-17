@@ -25,7 +25,7 @@ export default function Footer() {
   };
 
   return (
-    <footer className="bg-[oklch(0.28_0.07_245)] text-white">
+    <footer className="bg-[oklch(0.28_0.07_245)] text-white max-sm:pb-20">
       {/* Top divider line */}
       <div className="h-1 bg-[oklch(0.72_0.15_60)]" />
 

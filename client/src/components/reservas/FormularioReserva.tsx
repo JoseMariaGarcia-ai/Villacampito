@@ -9,7 +9,7 @@ import { Loader2, Lock, Clock, Phone, MessageCircle, Mail } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { trpc } from "@/lib/trpc";
 import { euros, fechaLarga, HORA_ENTRADA, HORA_SALIDA, type Cotizacion } from "@shared/tarifas";
-import { CAPACIDAD_PERSONAS, TEXTO_INSTRUCCIONES } from "@shared/normas";
+import { AVISO_NORMAS, CAPACIDAD_PERSONAS, NORMAS, TEXTO_INSTRUCCIONES } from "@shared/normas";
 import { enlaceWhatsappReserva } from "./whatsappReserva";
 
 type Props = {
@@ -36,6 +36,14 @@ export default function FormularioReserva({ abierto, onCerrar, cotizacion, pagoO
   const [personas, setPersonas] = useState("");
   const [acepta, setAcepta] = useState(false);
   const [error, setError] = useState("");
+  const [enviadoWhatsapp, setEnviadoWhatsapp] = useState(false);
+  /** Muestra el error y lleva el foco al campo que falta. */
+  const fallo = (mensaje: string, campo: string) => {
+    setError(mensaje);
+    const el = document.getElementById(campo);
+    el?.focus();
+    el?.scrollIntoView({ block: "center", behavior: "smooth" });
+  };
 
   const utils = trpc.useUtils();
   const crear = trpc.reservas.crear.useMutation({
@@ -55,17 +63,19 @@ export default function FormularioReserva({ abierto, onCerrar, cotizacion, pagoO
   const enviar = (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
-    if (nombre.trim().length < 2) return setError("Escribe tu nombre.");
-    if (telefono.replace(/\D/g, "").length < 9) return setError("Escribe tu teléfono.");
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) return setError("Escribe tu correo: te mandaremos ahí la confirmación.");
-    if (!personas) return setError("Elige cuántas personas sois.");
-    if (!acepta) return setError("Marca la casilla de las normas para continuar.");
+    if (nombre.trim().length < 2) return fallo("Escribe tu nombre.", "reserva-nombre");
+    if (telefono.replace(/\D/g, "").length < 9) return fallo("Escribe tu teléfono.", "reserva-telefono");
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()))
+      return fallo("Escribe tu correo: te mandaremos ahí la confirmación.", "reserva-email");
+    if (!personas) return fallo("Elige cuántas personas sois.", "reserva-personas");
+    if (!acepta) return fallo("Marca la casilla de las normas para continuar.", "reserva-acepta");
 
     if (!pagoOnline) {
       window.open(
         enlaceWhatsappReserva(cotizacion, { nombre: nombre.trim(), telefono: telefono.trim(), email: email.trim(), personas }),
         "_blank"
       );
+      setEnviadoWhatsapp(true);
       return;
     }
     crear.mutate({
@@ -82,7 +92,11 @@ export default function FormularioReserva({ abierto, onCerrar, cotizacion, pagoO
 
   return (
     <Dialog open={abierto} onOpenChange={(o) => !o && !crear.isPending && onCerrar()}>
-      <DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-lg rounded-none p-5 sm:p-6">
+      <DialogContent
+        className="max-h-[92dvh] overflow-y-auto sm:max-w-lg rounded-none p-5 sm:p-6"
+        // Sin foco automático: en el móvil abriría el teclado y taparía el resumen.
+        onOpenAutoFocus={(e) => e.preventDefault()}
+      >
         <DialogHeader>
           <DialogTitle className="font-heading text-xl text-[oklch(0.28_0.07_245)]">Reserva Villa Campito</DialogTitle>
           <DialogDescription className="sr-only">Datos para reservar y pagar la estancia</DialogDescription>
@@ -107,15 +121,19 @@ export default function FormularioReserva({ abierto, onCerrar, cotizacion, pagoO
           </div>
         </div>
 
-        <form onSubmit={enviar} className="space-y-4 mt-1">
+        <form onSubmit={enviar} noValidate className="space-y-4 mt-1">
           <div>
             <label htmlFor="reserva-nombre" className={ETIQUETA}>Nombre *</label>
-            <input id="reserva-nombre" className={CAMPO} value={nombre} onChange={(e) => setNombre(e.target.value)} autoComplete="name" maxLength={200} />
+            <input id="reserva-nombre"
+              required
+              aria-required="true" className={CAMPO} value={nombre} onChange={(e) => setNombre(e.target.value)} autoComplete="name" maxLength={200} />
           </div>
           <div>
             <label htmlFor="reserva-telefono" className={ETIQUETA}>Teléfono *</label>
             <input
               id="reserva-telefono"
+              required
+              aria-required="true"
               className={CAMPO}
               value={telefono}
               onChange={(e) => setTelefono(e.target.value)}
@@ -130,6 +148,8 @@ export default function FormularioReserva({ abierto, onCerrar, cotizacion, pagoO
             <label htmlFor="reserva-email" className={ETIQUETA}>Correo *</label>
             <input
               id="reserva-email"
+              required
+              aria-required="true"
               className={CAMPO}
               value={email}
               onChange={(e) => setEmail(e.target.value)}
@@ -142,7 +162,7 @@ export default function FormularioReserva({ abierto, onCerrar, cotizacion, pagoO
           </div>
           <div>
             <label htmlFor="reserva-personas" className={ETIQUETA}>Número de personas *</label>
-            <select id="reserva-personas" className={CAMPO} value={personas} onChange={(e) => setPersonas(e.target.value)}>
+            <select id="reserva-personas" required aria-required="true" className={CAMPO} value={personas} onChange={(e) => setPersonas(e.target.value)}>
               <option value="">Elige (máximo {CAPACIDAD_PERSONAS})</option>
               {Array.from({ length: CAPACIDAD_PERSONAS }, (_, i) => i + 1).map((n) => (
                 <option key={n} value={n}>
@@ -158,7 +178,9 @@ export default function FormularioReserva({ abierto, onCerrar, cotizacion, pagoO
           <div className="space-y-2 text-sm text-[oklch(0.4_0.01_250)] bg-[oklch(0.97_0.005_80)] p-3">
             <p className="flex items-start gap-2">
               <Mail className="w-4 h-4 mt-0.5 shrink-0 text-[oklch(0.72_0.15_60)]" />
-              Al reservar te llegará la confirmación (tu vale de reserva) por WhatsApp y por correo.
+              {pagoOnline
+                ? "Al reservar te llegará la confirmación (tu vale de reserva) por WhatsApp y por correo."
+                : "Se abrirá WhatsApp con tu reserva ya escrita: envíala y te confirmamos por WhatsApp."}
             </p>
             <p className="flex items-start gap-2">
               <Phone className="w-4 h-4 mt-0.5 shrink-0 text-[oklch(0.72_0.15_60)]" />
@@ -166,17 +188,34 @@ export default function FormularioReserva({ abierto, onCerrar, cotizacion, pagoO
             </p>
           </div>
 
+          <details className="border border-[oklch(0.9_0.005_250)] text-sm">
+            <summary className="cursor-pointer select-none px-3 py-2.5 font-semibold text-[oklch(0.28_0.07_245)]">
+              Ver las normas de la casa
+            </summary>
+            <ul className="px-4 pb-3 space-y-1.5 text-[13px] text-[oklch(0.4_0.01_250)] leading-snug">
+              {NORMAS.map((n) => (
+                <li key={n.titulo}>
+                  <strong className="text-[oklch(0.28_0.07_245)]">{n.titulo}:</strong> {n.texto}
+                </li>
+              ))}
+              <li className="text-xs text-[oklch(0.5_0.01_250)]">{AVISO_NORMAS}</li>
+            </ul>
+          </details>
+
           <label className="flex items-start gap-3 p-3 border border-[oklch(0.9_0.005_250)] cursor-pointer">
-            <input type="checkbox" checked={acepta} onChange={(e) => setAcepta(e.target.checked)} className="mt-1 w-5 h-5 shrink-0 accent-[oklch(0.72_0.15_60)]" />
+            <input id="reserva-acepta" type="checkbox" checked={acepta} onChange={(e) => setAcepta(e.target.checked)} className="mt-1 w-5 h-5 shrink-0 accent-[oklch(0.72_0.15_60)]" />
             <span className="text-sm text-[oklch(0.28_0.07_245)] leading-relaxed">
-              He leído las{" "}
-              <a href="/#normas" target="_blank" rel="noopener noreferrer" className="underline font-medium">normas de la casa</a>{" "}
-              y estoy de acuerdo. Entiendo que <strong>la reserva es firme y una vez reservada no hay posibilidad de devolución</strong>.
+              He leído las normas de la casa y estoy de acuerdo. Entiendo que <strong>la reserva es firme y una vez reservada no hay posibilidad de devolución</strong>.
               <span className="block text-xs text-[oklch(0.5_0.01_250)] mt-1">Inquilinos menores de 30 años: fianza de 500 € a la entrada.</span>
             </span>
           </label>
 
           {error && <p className="text-sm text-red-600" role="alert">{error}</p>}
+          {enviadoWhatsapp && (
+            <p className="text-sm text-green-800 bg-green-50 border border-green-200 p-3" role="status">
+              Envía el mensaje que se ha abierto en WhatsApp y te confirmamos la reserva enseguida.
+            </p>
+          )}
 
           {pagoOnline ? (
             <button

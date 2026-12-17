@@ -191,3 +191,9 @@ body:has([role="dialog"][data-state="open"]) .whatsapp-flotante {
 body:has([role="dialog"][data-state="open"]) .barra-reservar-movil {
   display: none;
 }
+
+/* Las animaciones de entrada desde un lado no ensanchan la página en el móvil. */
+html,
+body {
+  overflow-x: clip;
+}

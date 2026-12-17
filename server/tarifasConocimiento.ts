@@ -22,7 +22,7 @@ export const REEMPLAZOS_TARIFAS: Array<[string, string]> = [
     `### Agosto (solo semanas completas de lunes a lunes; en 2026 desde el lunes 3)
 - Semana (lunes a lunes): 3.500€
 - En agosto NO se alquilan días sueltos ni fines de semana: solo semanas completas de lunes a lunes.
-- Quincenas: consultar`,
+- 2 semanas o más (de lunes a lunes): 20% de descuento (2 semanas: 5.600€)`,
   ],
   [
     `### 15 — 30 Septiembre`,
@@ -49,6 +49,12 @@ export const REEMPLAZOS_TARIFAS: Array<[string, string]> = [
 /** Reemplazos que se aplican en TODAS las apariciones (decisión del dueño, 17/12/2026). */
 export const REEMPLAZOS_GLOBALES: Array<[string, string]> = [
   ["(más de 1 día: consultar)", "(2 o más días entre semana: 20% de descuento en esos días)"],
+  [
+    `- En agosto NO se alquilan días sueltos ni fines de semana: solo semanas completas de lunes a lunes.
+- Quincenas: consultar`,
+    `- En agosto NO se alquilan días sueltos ni fines de semana: solo semanas completas de lunes a lunes.
+- 2 semanas o más (de lunes a lunes): 20% de descuento (2 semanas: 5.600€)`,
+  ],
 ];
 
 /** Aplica los reemplazos que estén tal cual. Devuelve el texto nuevo y cuántos se aplicaron. */

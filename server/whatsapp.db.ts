@@ -313,7 +313,7 @@ Villa de alquiler vacacional situada en El Puerto de Santa María (Cádiz), en l
 ### Agosto (solo semanas completas de lunes a lunes; en 2026 desde el lunes 3)
 - Semana (lunes a lunes): 3.500€
 - En agosto NO se alquilan días sueltos ni fines de semana: solo semanas completas de lunes a lunes.
-- Quincenas: consultar
+- 2 semanas o más (de lunes a lunes): 20% de descuento (2 semanas: 5.600€)
 
 ### 1 — 15 Septiembre
 - Día entre semana: 350€ (2 o más días entre semana: 20% de descuento en esos días)

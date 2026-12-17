@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createHmac } from "node:crypto";
-import { cotizar, etiquetaDia, diaSemana, euros, tablaTarifas } from "../shared/tarifas";
+import { cotizar, etiquetaDia, diaSemana, euros, tablaTarifas, textoMinimo } from "../shared/tarifas";
 import { firmaWebhookValida } from "./stripe";
 
 const ctx = (extra: Partial<Parameters<typeof cotizar>[2]> = {}) => ({
@@ -38,8 +38,31 @@ describe("tarifas: precio de una estancia", () => {
 
   it("agosto solo por semanas completas (3.500 €)", () => {
     expect(cotizar("2026-08-03", "2026-08-09", ctx())).toMatchObject({ tipo: "precio", importe: 3500 });
-    expect(cotizar("2026-08-04", "2026-08-06", ctx()).tipo).toBe("consultar");
+    expect(cotizar("2026-08-04", "2026-08-06", ctx())).toMatchObject({
+      tipo: "no_disponible",
+      motivo: "En agosto se reserva por semanas completas, de lunes a lunes.",
+    });
     expect(etiquetaDia("2026-08-05", new Set())).toEqual({ tipo: "semana", importe: 3500 });
+  });
+
+  it("agosto: 2 semanas o más con un 20 % de descuento", () => {
+    expect(cotizar("2026-08-03", "2026-08-16", ctx())).toMatchObject({
+      tipo: "precio",
+      importe: 5600,
+      concepto: "2 semanas (lunes a lunes, −20 %)",
+    });
+    expect(cotizar("2026-08-03", "2026-08-30", ctx())).toMatchObject({ tipo: "precio", importe: 11200 });
+    // 10 días: no son semanas completas
+    expect(cotizar("2026-08-03", "2026-08-12", ctx()).tipo).toBe("no_disponible");
+  });
+
+  it("aviso de reserva mínima", () => {
+    expect(textoMinimo("2026-07-04", new Set())).toMatch(/mínima es de 2 días/);
+    expect(textoMinimo("2026-08-12", new Set())).toMatch(/semanas completas/);
+    expect(textoMinimo("2026-02-03", new Set())).toBeNull();
+    const ajustes = new Map([["2026-02-03", { precio: null, minimo: 3 }]]);
+    expect(textoMinimo("2026-02-03", new Set(), ajustes)).toBe("En esta fecha la reserva mínima es de 3 días.");
+    expect(cotizar("2026-07-04", "2026-07-04", ctx())).toMatchObject({ tipo: "no_disponible", motivo: expect.stringMatching(/mínima es de 2 días/) });
   });
 
   it("un día ocupado o especial no se reserva online", () => {
@@ -165,7 +188,7 @@ describe("tarifas: ajustes por día del panel", () => {
   it("un día de agosto con precio a mano se alquila suelto", () => {
     const ajustes = aj({ "2026-08-12": { precio: 600 } });
     expect(cotizar("2026-08-12", "2026-08-12", ctx({ ajustes }))).toMatchObject({ tipo: "precio", importe: 600 });
-    expect(cotizar("2026-08-12", "2026-08-13", ctx({ ajustes })).tipo).toBe("consultar");
+    expect(cotizar("2026-08-12", "2026-08-13", ctx({ ajustes })).tipo).toBe("no_disponible");
   });
 });
 

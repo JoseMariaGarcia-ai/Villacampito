@@ -113,7 +113,7 @@ export default function HeroSection() {
       </div>
 
       {/* Content */}
-      <div className="relative h-full container flex flex-col justify-center items-center z-10 text-center px-16 sm:px-20">
+      <div className="relative h-full container flex flex-col justify-center items-center z-10 text-center px-16 sm:px-20 pt-20">
         <motion.div
           initial={{ opacity: 0, y: 30 }}
           animate={{ opacity: 1, y: 0 }}

@@ -15,6 +15,7 @@ import {
   sumarDias,
   diasEntre,
   minimoDelDia,
+  textoMinimo,
   fechaLarga,
   miles,
   euros,
@@ -127,6 +128,9 @@ export default function CalendarioReservas() {
   const ctxCot = { ocupados, especiales, primerDiaReservable: primerDia, ajustes };
   /** Un día libre sirve si alguna estancia con él como entrada o como último día es válida. */
   const sirve = (dia: string): boolean => {
+    // Agosto: sirve si su semana de lunes a lunes está libre.
+    const lunes = lunesDeAgosto(dia);
+    if (lunes) return cotizar(lunes, sumarDias(lunes, 6), ctxCot).tipo === "precio";
     if (cotizar(dia, finPropuesto(dia, especiales, ajustes, ocupados), ctxCot).tipo !== "no_disponible") return true;
     for (let k = 1; k <= 6; k++) {
       const desde = sumarDias(dia, -k);
@@ -140,16 +144,35 @@ export default function CalendarioReservas() {
   const mesPrimerDia = primerDia.slice(0, 7);
   const esMesActualOAnterior = `${anio}-${pad(mes)}` <= mesPrimerDia;
 
+  /** Agosto (solo semanas): el lunes de la semana de ese día. */
+  const lunesDeAgosto = (dia: string): string | null => {
+    if (etiquetaDia(dia, especiales, ajustes).tipo !== "semana" || ajustes.get(dia)) return null;
+    const lunes = sumarDias(dia, -((diaSemana(dia) + 6) % 7));
+    return lunes >= primerDia && etiquetaDia(lunes, especiales, ajustes).tipo === "semana" ? lunes : null;
+  };
+
   const tocarDia = (dia: string) => {
     // Segundo toque sobre el mismo día: se queda la propuesta (no se recorta por debajo del mínimo).
     if (inicio && !completo && dia === inicio) {
       setCompleto(true);
       return;
     }
+    // Agosto con una semana empezada: el último día se lleva al domingo de esa semana.
+    if (inicio && !completo && dia > inicio && lunesDeAgosto(inicio) === inicio) {
+      const domingo = sumarDias(dia, (7 - diaSemana(dia)) % 7);
+      if (!diasEntre(inicio, domingo).some((d) => ocupados.has(d))) {
+        setFin(domingo);
+        setCompleto(true);
+        return;
+      }
+    }
     const cruzaReservado = !!inicio && dia > inicio && diasEntre(inicio, dia).some((d) => ocupados.has(d));
     if (!inicio || completo || dia < inicio || cruzaReservado) {
-      setInicio(dia);
-      setFin(finPropuesto(dia, especiales, ajustes, ocupados));
+      // Agosto: la estancia empieza el lunes de esa semana.
+      const lunes = lunesDeAgosto(dia);
+      const entrada = lunes && !diasEntre(lunes, sumarDias(lunes, 6)).some((d) => ocupados.has(d)) ? lunes : dia;
+      setInicio(entrada);
+      setFin(finPropuesto(entrada, especiales, ajustes, ocupados));
       setCompleto(false);
       return;
     }
@@ -284,6 +307,7 @@ export default function CalendarioReservas() {
           </p>
         ) : (
           <ResumenSeleccion
+            aviso={inicio ? textoMinimo(inicio, especiales, ajustes) : null}
             cotizacion={cotizacion}
             completo={completo}
             onReservar={() => setFormAbierto(true)}
@@ -310,11 +334,13 @@ export default function CalendarioReservas() {
 }
 
 function ResumenSeleccion({
+  aviso,
   cotizacion,
   completo,
   onReservar,
   onLimpiar,
 }: {
+  aviso: string | null;
   cotizacion: Cotizacion | null;
   completo: boolean;
   onReservar: () => void;
@@ -322,8 +348,16 @@ function ResumenSeleccion({
 }) {
   if (!cotizacion) return null;
   const n = cotizacion.dias.length;
+  // El aviso del mínimo, salvo que el mensaje de abajo ya diga lo mismo.
+  const avisoVisible = aviso && !("motivo" in cotizacion && cotizacion.motivo === aviso) ? aviso : null;
   return (
     <div className="border border-[oklch(0.9_0.005_250)] p-4">
+      {avisoVisible && (
+        <p className="mb-3 flex items-start gap-2 text-sm text-[oklch(0.35_0.06_60)] bg-[oklch(0.72_0.15_60)]/10 border border-[oklch(0.72_0.15_60)]/30 p-2.5">
+          <Info className="w-4 h-4 mt-0.5 shrink-0 text-[oklch(0.72_0.15_60)]" />
+          {avisoVisible}
+        </p>
+      )}
       <div className="grid grid-cols-2 gap-3 text-sm">
         <div>
           <p className="text-[10px] font-bold uppercase tracking-wide text-[oklch(0.5_0.01_250)]">Entrada</p>
@@ -348,7 +382,7 @@ function ResumenSeleccion({
                   (completo ? "toca un día para empezar otra selección" : "toca otro día para cambiar la salida")}
               </span>
             </div>
-            <p className="font-heading text-2xl font-bold text-[oklch(0.28_0.07_245)]">{euros(cotizacion.importe)}</p>
+            <p className="font-heading text-2xl font-bold text-[oklch(0.28_0.07_245)] whitespace-nowrap">{euros(cotizacion.importe)}</p>
           </div>
           <button
             type="button"

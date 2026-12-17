@@ -4,6 +4,7 @@
  * Design: "Sal y Sol" — Coastal Minimalism
  */
 
+import { useEffect } from "react";
 import Header from "@/components/Header";
 import HeroSection from "@/components/HeroSection";
 import FeaturesSection from "@/components/FeaturesSection";
@@ -20,6 +21,20 @@ import WhatsAppFloat from "@/components/WhatsAppFloat";
 import OfferPopup from "@/components/OfferPopup";
 
 export default function Home() {
+  // Al abrir la web con un ancla (/#reservar, /#normas…), se baja a esa sección
+  // cuando ya está pintada, y otra vez cuando cargan las fotos (cambia la altura).
+  useEffect(() => {
+    const id = window.location.hash.slice(1);
+    if (!id) return;
+    const ir = () => document.getElementById(id)?.scrollIntoView();
+    const t1 = setTimeout(ir, 100);
+    const t2 = setTimeout(ir, 700);
+    return () => {
+      clearTimeout(t1);
+      clearTimeout(t2);
+    };
+  }, []);
+
   return (
     <div className="min-h-screen">
       <Header />

@@ -51,11 +51,13 @@ export default function Reserva() {
     const t = setTimeout(() => setEsperaAgotada(true), 60_000);
     return () => clearTimeout(t);
   }, []);
-  const esperando = estado.isLoading || (r?.estado === "pendiente" && !cancelada && !esperaAgotada);
+  const codigoValido = /^[0-9a-f]{32}$/.test(codigo);
+  const esperando =
+    (codigoValido && estado.isPending) || (r?.estado === "pendiente" && !cancelada && !esperaAgotada);
 
   return (
     <div className="min-h-screen bg-[oklch(0.97_0.005_80)] flex items-start sm:items-center justify-center p-3 sm:p-4 print:bg-white print:p-0">
-      <div className="bg-white border border-[oklch(0.9_0.005_250)] max-w-lg w-full p-5 sm:p-8 my-4 print:border-0 print:my-0">
+      <div className="bg-white border border-[oklch(0.9_0.005_250)] max-w-lg w-full p-5 sm:p-8 my-4 print:border-0 print:my-0 print:p-2">
         <a href="/" className="font-heading text-sm font-bold text-[oklch(0.28_0.07_245)] print:hidden">Villa Campito</a>
 
         {esperando ? (
@@ -121,7 +123,7 @@ function Vale({ r }: { r: DatosVale }) {
   const fila = (etiqueta: string, valor: React.ReactNode) => (
     <div className="flex justify-between gap-4 py-2 border-b border-dashed border-[oklch(0.88_0.02_70)] last:border-0">
       <span className="text-[oklch(0.5_0.01_250)] text-sm shrink-0">{etiqueta}</span>
-      <span className="text-right font-semibold text-[oklch(0.28_0.07_245)] text-sm">{valor}</span>
+      <span className="text-right font-semibold text-[oklch(0.28_0.07_245)] text-sm min-w-0 [overflow-wrap:anywhere]">{valor}</span>
     </div>
   );
   return (
@@ -138,7 +140,7 @@ function Vale({ r }: { r: DatosVale }) {
 
       {/* Vale */}
       <div className="border-2 border-dashed border-[oklch(0.72_0.15_60)]">
-        <div className="bg-[oklch(0.28_0.07_245)] text-white px-4 py-3 flex items-center justify-between">
+        <div className="bg-[oklch(0.28_0.07_245)] text-white px-4 py-3 flex items-center justify-between [print-color-adjust:exact] [-webkit-print-color-adjust:exact]">
           <div>
             <p className="text-[10px] uppercase tracking-[0.2em] opacity-80">Vale de reserva</p>
             <p className="font-heading text-lg font-bold">Villa Campito</p>
@@ -178,7 +180,7 @@ function Vale({ r }: { r: DatosVale }) {
       <div className="mt-4 text-sm text-[oklch(0.35_0.01_250)] bg-[oklch(0.97_0.005_80)] p-3 space-y-2">
         <p className="flex items-start gap-2">
           <Mail className="w-4 h-4 mt-0.5 shrink-0 text-[oklch(0.72_0.15_60)]" />
-          <span>
+          <span className="min-w-0 [overflow-wrap:anywhere]">
             Te llegará esta confirmación por WhatsApp (al {r.telefono})
             {r.correo ? <> y por correo (a {r.correo})</> : null}.
           </span>
@@ -191,7 +193,7 @@ function Vale({ r }: { r: DatosVale }) {
 
       {/* Normas */}
       <h2 className="mt-5 mb-2 font-heading text-base font-bold text-[oklch(0.28_0.07_245)]">Normas de la casa</h2>
-      <ul className="space-y-1.5 text-[13px] text-[oklch(0.4_0.01_250)] leading-snug">
+      <ul className="space-y-1.5 text-[13px] print:text-[11px] print:space-y-0.5 text-[oklch(0.4_0.01_250)] leading-snug">
         {NORMAS.map((n) => (
           <li key={n.titulo}>
             <strong className="text-[oklch(0.28_0.07_245)]">{n.titulo}:</strong> {n.texto}
@@ -201,9 +203,9 @@ function Vale({ r }: { r: DatosVale }) {
       <p className="mt-2 text-xs text-[oklch(0.5_0.01_250)]">{AVISO_NORMAS}</p>
       <p className="mt-3 text-sm font-semibold text-[oklch(0.28_0.07_245)]">{TEXTO_RESERVA_FIRME}</p>
 
-      <p className="mt-4 text-sm text-center text-[oklch(0.28_0.07_245)]">
+      <p className="mt-4 text-sm text-center text-[oklch(0.28_0.07_245)] break-inside-avoid">
         ¿Alguna duda? Escríbenos por WhatsApp al{" "}
-        <a href={`https://wa.me/${WHATSAPP_VILLA}`} className="font-bold text-[#16a34a] underline">
+        <a href={`https://wa.me/${WHATSAPP_VILLA}`} className="font-bold text-[#16a34a] underline whitespace-nowrap">
           {WHATSAPP_VILLA_TEXTO}
         </a>
       </p>
@@ -212,7 +214,7 @@ function Vale({ r }: { r: DatosVale }) {
         <button
           type="button"
           onClick={() => window.print()}
-          className="flex items-center justify-center gap-2 py-3 border border-[oklch(0.28_0.07_245)] text-[oklch(0.28_0.07_245)] font-heading font-semibold uppercase tracking-wide text-xs"
+          className="flex items-center justify-center gap-2 px-2 py-3 border border-[oklch(0.28_0.07_245)] text-[oklch(0.28_0.07_245)] font-heading font-semibold uppercase tracking-wide text-xs"
         >
           <Printer className="w-4 h-4" /> Guardar / imprimir
         </button>
