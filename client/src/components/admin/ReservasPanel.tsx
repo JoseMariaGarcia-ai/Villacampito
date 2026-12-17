@@ -147,12 +147,18 @@ function FechasEspeciales({ password }: { password: string }) {
   const marcar = trpc.reservas.marcarEspeciales.useMutation({
     onSuccess: () => {
       utils.reservas.especiales.invalidate();
+      utils.reservas.disponibilidad.invalidate();
       setDesde("");
       setHasta("");
       setMotivo("");
     },
   });
-  const quitar = trpc.reservas.quitarEspeciales.useMutation({ onSuccess: () => utils.reservas.especiales.invalidate() });
+  const quitar = trpc.reservas.quitarEspeciales.useMutation({
+    onSuccess: () => {
+      utils.reservas.especiales.invalidate();
+      utils.reservas.disponibilidad.invalidate();
+    },
+  });
   const [desde, setDesde] = useState("");
   const [hasta, setHasta] = useState("");
   const [motivo, setMotivo] = useState("");

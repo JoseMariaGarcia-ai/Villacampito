@@ -35,8 +35,8 @@ WhatsApp con el mensaje ya escrito (sin cobro).
       vuelve a intentar solo durante 48 horas; el correo sale igual.
 
 ## 4. Revisar y decidir
-- [ ] Confirmar las reglas de precio (abajo). Sobre todo: varios días seguidos entre semana se
-      cobran sumando el precio de cada día (la tabla antigua decía «más de 1 día: consultar»).
+- [x] Varios días entre semana: 20 % de descuento en esos días (decidido el 17/12/2026).
+- [ ] Revisar el resto de reglas de precio (abajo).
 - [ ] Marcar en el panel → Reservas las fechas con precio especial: Feria, Mundial de
       Motociclismo, Puro Latino, puentes… (ya están Navidad, Nochevieja, Reyes y Semana Santa
       2027). También puedes pinchar esos días y ponerles directamente su precio.
@@ -48,6 +48,7 @@ WhatsApp con el mensaje ya escrito (sin cobro).
 ## Cómo se calcula el precio (shared/tarifas.ts)
 - Cada día a su precio de la tabla de tarifas; viernes+sábado, sábado+domingo o viernes a
   domingo, con el precio de fin de semana de 2 o 3 días.
+- 2 o más días de lunes a jueves en la misma estancia: 20 % de descuento en esos días.
 - Donde el fin de semana es de 2 días como mínimo, el viernes o el sábado suelto no se puede
   reservar.
 - 7 días de lunes a lunes = precio de semana; nunca se cobra más que la semana.
@@ -55,12 +56,14 @@ WhatsApp con el mensaje ya escrito (sin cobro).
 - Más de 7 días, cambio de temporada, fechas especiales, hoy mismo o años sin tarifas:
   «consulta» por WhatsApp.
 - Desde el panel (Reservas → «Precio y mínimo de días por día») puedes pinchar uno o varios días
-  y ponerles su propio precio o decir si se alquilan solos o con un mínimo de días. Eso manda
-  sobre la tabla.
+  y ponerles su propio precio o decir si se alquilan solos o con un mínimo de días. Si el día
+  tiene precio en la tabla, la diferencia se suma o se resta (se mantienen los packs, la semana y
+  el descuento); si no lo tiene (fin de semana en temporada alta, agosto, fechas especiales), se
+  cobra el precio puesto tal cual.
 - Entrada a las 14:00 y salida a las 10:00.
 
 ## Seguridad
-- Los días se bloquean al empezar a pagar (35 minutos) y quedan ocupados en cuanto Stripe
+- Los días se bloquean al empezar a pagar (40 minutos) y quedan ocupados en cuanto Stripe
   confirma el pago. Nadie puede pagar unos días ya reservados o apartados.
 - La reserva es firme y sin devolución (lo acepta el cliente antes de pagar). Si hubiera que
   devolver algo, se hace desde Stripe.

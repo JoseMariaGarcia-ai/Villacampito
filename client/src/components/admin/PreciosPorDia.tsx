@@ -44,6 +44,9 @@ export default function PreciosPorDia({ password }: { password: string }) {
   const [seleccion, setSeleccion] = useState<string[]>([]);
   const [precio, setPrecio] = useState("");
   const [minimo, setMinimo] = useState("");
+  // Con varios días, solo se cambia lo que se toca (lo demás se queda como esté en cada día).
+  const [tocadoPrecio, setTocadoPrecio] = useState(false);
+  const [tocadoMinimo, setTocadoMinimo] = useState(false);
 
   const ajustes = useMemo(
     () => new Map<string, AjusteDia>((ajustesQ.data?.ajustes ?? []).map((a) => [a.fecha, { precio: a.precio, minimo: a.minimo }])),
@@ -55,12 +58,14 @@ export default function PreciosPorDia({ password }: { password: string }) {
   const tocar = (dia: string) => {
     const nueva = seleccion.includes(dia) ? seleccion.filter((d) => d !== dia) : [...seleccion, dia].sort();
     setSeleccion(nueva);
+    setTocadoPrecio(false);
+    setTocadoMinimo(false);
     // Con un solo día, se rellena con lo que ya tenga.
     if (nueva.length === 1) {
       const a = ajustes.get(nueva[0]);
       setPrecio(a?.precio != null ? String(a.precio) : "");
       setMinimo(a?.minimo != null ? String(a.minimo) : "");
-    } else if (nueva.length === 0) {
+    } else {
       setPrecio("");
       setMinimo("");
     }
@@ -82,7 +87,9 @@ export default function PreciosPorDia({ password }: { password: string }) {
       </h2>
       <p className="text-sm text-gray-500 mb-3">
         Pincha uno o varios días y cambia su precio o di si se alquila solo o con un mínimo de días. Los días con
-        cambios salen con un punto naranja. Lo que no toques sigue la tabla de tarifas.
+        cambios salen con un punto naranja. Lo que no toques sigue la tabla de tarifas. Si cambias el precio de un día
+        que tiene precio en la tabla, la diferencia se suma o se resta y se mantienen los packs de fin de semana, la
+        semana y el descuento entre semana.
       </p>
 
       <div className="border border-gray-100 rounded-lg p-3">
@@ -148,13 +155,21 @@ export default function PreciosPorDia({ password }: { password: string }) {
           <p className="text-sm text-gray-700">
             {seleccion.length === 1 ? `Día ${fechaCorta(seleccion[0])}` : `${seleccion.length} días seleccionados`}
           </p>
+          {seleccion.length > 1 && (
+            <p className="text-xs text-gray-500">
+              Solo se cambia en los {seleccion.length} días lo que toques aquí; lo demás se queda como esté en cada día.
+            </p>
+          )}
           <div className="grid sm:grid-cols-2 gap-3">
             <label className="flex flex-col gap-1 text-xs text-gray-500">
               Precio por día (€) — vacío = el de la tabla
               <input
                 inputMode="numeric"
                 value={precio}
-                onChange={(e) => setPrecio(e.target.value.replace(/[^\d]/g, ""))}
+                onChange={(e) => {
+                  setPrecio(e.target.value.replace(/[^\d]/g, ""));
+                  setTocadoPrecio(true);
+                }}
                 placeholder="Como en la tabla"
                 className="border border-gray-200 rounded-lg px-3 py-2 text-sm text-gray-800 bg-white"
               />
@@ -163,7 +178,10 @@ export default function PreciosPorDia({ password }: { password: string }) {
               ¿Se alquila solo?
               <select
                 value={minimo}
-                onChange={(e) => setMinimo(e.target.value)}
+                onChange={(e) => {
+                  setMinimo(e.target.value);
+                  setTocadoMinimo(true);
+                }}
                 className="border border-gray-200 rounded-lg px-3 py-2 text-sm text-gray-800 bg-white"
               >
                 <option value="">Como en la tabla</option>
@@ -185,8 +203,16 @@ export default function PreciosPorDia({ password }: { password: string }) {
           {!precioValido && <p className="text-xs text-red-600">El precio tiene que ser un número entero de euros.</p>}
           <div className="flex flex-wrap gap-2">
             <button
-              onClick={() => guardar.mutate({ password, fechas: seleccion, precio: precioNum, minimo: minimoNum })}
-              disabled={!precioValido || guardar.isPending}
+              onClick={() =>
+                guardar.mutate({
+                  password,
+                  fechas: seleccion,
+                  // Con un día se guarda tal cual; con varios, solo lo que se ha tocado.
+                  precio: seleccion.length === 1 || tocadoPrecio ? precioNum : undefined,
+                  minimo: seleccion.length === 1 || tocadoMinimo ? minimoNum : undefined,
+                })
+              }
+              disabled={!precioValido || guardar.isPending || (seleccion.length > 1 && !tocadoPrecio && !tocadoMinimo)}
               className="px-4 py-2 rounded-lg text-sm text-white disabled:opacity-50"
               style={{ backgroundColor: "oklch(0.28 0.07 245)" }}
             >

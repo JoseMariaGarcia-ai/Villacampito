@@ -37,14 +37,17 @@ export default function FormularioReserva({ abierto, onCerrar, cotizacion, pagoO
   const [acepta, setAcepta] = useState(false);
   const [error, setError] = useState("");
 
+  const utils = trpc.useUtils();
   const crear = trpc.reservas.crear.useMutation({
     onSuccess: ({ url }) => {
       window.location.href = url;
     },
     onError: (e) => {
       setError(e.message);
-      if (e.data?.code === "CONFLICT" && /ocupado|reservar alguno/i.test(e.message)) {
-        setTimeout(onFechasOcupadas, 2500);
+      if (e.data?.code === "CONFLICT") {
+        // Precio, mínimo o disponibilidad cambiados: se recarga el calendario.
+        utils.reservas.disponibilidad.invalidate();
+        if (/ocupado|reservar alguno/i.test(e.message)) setTimeout(onFechasOcupadas, 2500);
       }
     },
   });

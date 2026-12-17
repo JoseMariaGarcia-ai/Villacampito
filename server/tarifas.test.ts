@@ -106,12 +106,39 @@ describe("tarifas: ajustes por día del panel", () => {
   it("precio a mano de un día", () => {
     const ajustes = aj({ "2026-02-03": { precio: 400 } });
     expect(cotizar("2026-02-03", "2026-02-03", ctx({ ajustes }))).toMatchObject({ tipo: "precio", importe: 400 });
-    // martes a mano + miércoles de la tabla (un solo día de tabla: sin descuento)
-    expect(cotizar("2026-02-03", "2026-02-04", ctx({ ajustes }))).toMatchObject({ tipo: "precio", importe: 650 });
+    // martes a 400 (150 más que la tabla) + miércoles: (250 + 250 − 20 %) + 150 = 550
+    expect(cotizar("2026-02-03", "2026-02-04", ctx({ ajustes }))).toMatchObject({ tipo: "precio", importe: 550 });
     expect(etiquetaDia("2026-02-03", new Set(), ajustes)).toEqual({ tipo: "precio", importe: 400, minimo: undefined });
   });
 
-  it("un precio a mano rompe el pack del fin de semana", () => {
+  it("bajar un día a mano nunca encarece la estancia", () => {
+    // sábado de baja a 300 (50 menos): viernes + sábado = 550 − 50
+    expect(cotizar("2026-02-06", "2026-02-07", ctx({ ajustes: aj({ "2026-02-07": { precio: 300 } }) }))).toMatchObject({
+      tipo: "precio",
+      importe: 500,
+    });
+    // semana de mayo con el miércoles a 300 (50 menos): 2.050 − 50
+    expect(cotizar("2026-05-11", "2026-05-17", ctx({ ajustes: aj({ "2026-05-13": { precio: 300 } }) }))).toMatchObject({
+      tipo: "precio",
+      importe: 2000,
+    });
+  });
+
+  it("un día de agosto con precio a mano no impide vender su semana", () => {
+    const ajustes = aj({ "2026-08-15": { precio: 700 } });
+    expect(cotizar("2026-08-10", "2026-08-16", ctx({ ajustes }))).toMatchObject({ tipo: "precio", importe: 3500 });
+  });
+
+  it("estancia que llega al precio de semana lo dice", () => {
+    // martes 22 a domingo 27 de septiembre de 2026 (segundo tramo)
+    expect(cotizar("2026-09-22", "2026-09-27", ctx())).toMatchObject({
+      tipo: "precio",
+      importe: 1550,
+      concepto: "6 días (precio de semana)",
+    });
+  });
+
+  it("un precio fijo en un día de fin de semana de temporada alta rompe el pack", () => {
     const ajustes = aj({ "2026-07-04": { precio: 900 } });
     // viernes y sábado en verano: el viernes no tiene precio suelto → consulta
     expect(cotizar("2026-07-03", "2026-07-04", ctx({ ajustes })).tipo).toBe("consultar");

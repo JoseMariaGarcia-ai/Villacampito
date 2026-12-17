@@ -102,9 +102,11 @@ function PricingAccordion({ block, index }: { block: BloqueTarifa; index: number
 
 /* ─── Main Component ─── */
 export default function PricingSection() {
-  // El año en curso (o el último con tarifas publicadas).
+  // El año en curso (o el último con tarifas publicadas). Desde noviembre se
+  // enseña ya el año siguiente, que es el que se está reservando.
   const [year, setYear] = useState(() => {
-    const actual = new Date().getFullYear();
+    const hoy = new Date();
+    const actual = hoy.getMonth() >= 10 && PRICING_BY_YEAR[hoy.getFullYear() + 1] ? hoy.getFullYear() + 1 : hoy.getFullYear();
     if (PRICING_BY_YEAR[actual]) return actual;
     const anios = Object.keys(PRICING_BY_YEAR).map(Number).sort((a, b) => a - b);
     return anios.find((a) => a > actual) ?? anios[anios.length - 1];

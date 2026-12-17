@@ -14,14 +14,17 @@ import { randomBytes } from "crypto";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { getDb, createClientIfNotExists } from "./db";
 import { reservas, reservaDias, fechasEspeciales, diaAjustes, occupiedDates, type Reserva } from "../drizzle/schema";
-import { cotizar, diasEntre, sumarDias, fechaCorta, FECHAS_ESPECIALES_INICIALES, type AjusteDia, type Cotizacion } from "../shared/tarifas";
+import { cotizar, diasEntre, sumarDias, fechaCorta, esFechaValida, FECHAS_ESPECIALES_INICIALES, type AjusteDia, type Cotizacion } from "../shared/tarifas";
 import { hoyEnMadrid, normalizarTelefono } from "./whatsappUtil";
-import { stripeConfigurado, crearSesionCheckout, leerSesionCheckout, type SesionCheckout } from "./stripe";
+import { stripeConfigurado, crearSesionCheckout, leerSesionCheckout, caducarSesionCheckout, type SesionCheckout } from "./stripe";
 import { avisarReservaPagada, enviarCorreoAviso, lineasAviso, confirmarAlCliente, localizador } from "./avisosReserva";
 
 /** Minutos que se apartan los días mientras se paga (la sesión de Stripe dura 30). */
-const APARTADO_MIN = 35;
-const SESION_STRIPE_SEG = 30 * 60;
+const APARTADO_MIN = 40;
+/** Stripe exige al menos 30 minutos: 31 para no quedarse justo en el borde. */
+const SESION_STRIPE_SEG = 31 * 60;
+/** Pagos abiertos a la vez con el mismo teléfono. */
+const MAX_PENDIENTES_POR_TELEFONO = 2;
 
 export class ErrorReserva extends Error {
   constructor(
@@ -56,20 +59,28 @@ export function primerDiaReservable(): string {
 
 /* ── Fechas especiales ── */
 
+/** Fila marcador: las fechas por defecto ya se cargaron una vez (si el dueño las borra, no vuelven). */
+const MARCA_SEMBRADO = "SEMBRADO";
+
 /** La primera vez, carga las fechas especiales por defecto (Navidad, fin de año…). */
 export async function sembrarFechasEspeciales() {
   const db = await getDb();
   if (!db) return;
+  const marca = await db.select().from(fechasEspeciales).where(eq(fechasEspeciales.fecha, MARCA_SEMBRADO)).limit(1);
+  if (marca.length) return;
   const filas = await db.select({ n: sql<number>`count(*)` }).from(fechasEspeciales);
-  if (Number(filas[0]?.n ?? 0) > 0) return;
-  await db.insert(fechasEspeciales).values(FECHAS_ESPECIALES_INICIALES);
-  console.log(`[Reservas] ${FECHAS_ESPECIALES_INICIALES.length} fechas especiales cargadas`);
+  if (Number(filas[0]?.n ?? 0) === 0) {
+    await db.insert(fechasEspeciales).values(FECHAS_ESPECIALES_INICIALES);
+    console.log(`[Reservas] ${FECHAS_ESPECIALES_INICIALES.length} fechas especiales cargadas`);
+  }
+  await db.insert(fechasEspeciales).values({ fecha: MARCA_SEMBRADO, motivo: "marca interna" });
 }
 
 export async function listarFechasEspeciales(): Promise<Array<{ fecha: string; motivo: string | null }>> {
   const db = await getDb();
   if (!db) return [];
-  return db.select().from(fechasEspeciales).orderBy(fechasEspeciales.fecha);
+  const filas = await db.select().from(fechasEspeciales).orderBy(fechasEspeciales.fecha);
+  return filas.filter((f) => esFechaValida(f.fecha));
 }
 
 export async function marcarFechasEspeciales(fechas: string[], motivo: string | null) {
@@ -98,14 +109,19 @@ export async function listarAjustes(desde?: string): Promise<AjusteGuardado[]> {
     .map((f) => ({ fecha: f.fecha, precio: f.precio ?? null, minimo: f.minimo ?? null }));
 }
 
-export async function guardarAjustes(fechas: string[], precio: number | null, minimo: number | null) {
+/** precio/minimo: undefined = no se toca en esos días; null = se quita. */
+export async function guardarAjustes(fechas: string[], precio: number | null | undefined, minimo: number | null | undefined) {
   const db = await dbObligatoria();
-  if (precio == null && minimo == null) {
-    await quitarAjustes(fechas);
-    return;
-  }
+  const actuales = new Map((await db.select().from(diaAjustes).where(inArray(diaAjustes.fecha, fechas))).map((a) => [a.fecha, a]));
   for (const fecha of fechas) {
-    await db.insert(diaAjustes).values({ fecha, precio, minimo }).onDuplicateKeyUpdate({ set: { precio, minimo } });
+    const a = actuales.get(fecha);
+    const p = precio === undefined ? a?.precio ?? null : precio;
+    const m = minimo === undefined ? a?.minimo ?? null : minimo;
+    if (p == null && m == null) {
+      await db.delete(diaAjustes).where(eq(diaAjustes.fecha, fecha));
+    } else {
+      await db.insert(diaAjustes).values({ fecha, precio: p, minimo: m }).onDuplicateKeyUpdate({ set: { precio: p, minimo: m } });
+    }
   }
 }
 
@@ -180,13 +196,17 @@ export async function crearReservaYPago(d: DatosReserva): Promise<{ url: string;
   }
   const telefono = normalizarTelefono(d.telefono);
   if (!telefono) throw new ErrorReserva("BAD_REQUEST", "Revisa el teléfono (ej.: 640 723 374).");
-  const nombre = d.nombre.trim();
+  const nombre = d.nombre.replace(/\s+/g, " ").trim().slice(0, 200);
   if (!nombre) throw new ErrorReserva("BAD_REQUEST", "Escribe tu nombre.");
   const email = d.email.trim();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new ErrorReserva("BAD_REQUEST", "Escribe un correo válido.");
   if (!Number.isInteger(d.personas) || d.personas < 1 || d.personas > 8) {
     throw new ErrorReserva("BAD_REQUEST", "Elige cuántas personas sois (máximo 8).");
   }
+
+  // Si el mismo cliente vuelve atrás desde el pago y lo intenta de nuevo, sus
+  // pagos abiertos anteriores se cierran para que no le bloqueen sus propios días.
+  await soltarPendientesDelTelefono(telefono);
 
   const { reserva, cot } = await enExclusiva(async () => {
     const db = await dbObligatoria();
@@ -229,11 +249,6 @@ export async function crearReservaYPago(d: DatosReserva): Promise<{ url: string;
     return { reserva: fila[0], cot };
   });
 
-  // El contacto queda en la lista de clientes aunque no llegue a pagar.
-  await createClientIfNotExists({ name: nombre, phone: telefono }).catch((err) =>
-    console.error("[Reservas] No se ha podido guardar el contacto:", err)
-  );
-
   try {
     const sesion = await crearSesionCheckout({
       reservaId: reserva.id,
@@ -250,15 +265,74 @@ export async function crearReservaYPago(d: DatosReserva): Promise<{ url: string;
     return { url: sesion.url, codigo: reserva.codigo };
   } catch (err) {
     console.error("[Reservas] No se ha podido abrir el pago:", err);
-    await liberarReserva(reserva.id, "cancelada");
+    // Si la sesión llegó a crearse, se cierra en Stripe antes de soltar los días.
+    const db = await dbObligatoria();
+    const filas = await db.select().from(reservas).where(eq(reservas.id, reserva.id)).limit(1);
+    if (filas[0]) await soltarPendiente(filas[0], "cancelada").catch(() => undefined);
     throw new ErrorReserva("PRECONDITION_FAILED", "No se ha podido abrir el pago. Inténtalo de nuevo o escríbenos por WhatsApp.");
   }
 }
 
+/** Libera los días de una reserva SOLO si sigue pendiente. */
 async function liberarReserva(id: number, estado: "cancelada" | "expirada") {
   const db = await dbObligatoria();
-  await db.delete(reservaDias).where(eq(reservaDias.reservaId, id));
-  await db.update(reservas).set({ estado }).where(and(eq(reservas.id, id), eq(reservas.estado, "pendiente")));
+  const res = await db.update(reservas).set({ estado }).where(and(eq(reservas.id, id), eq(reservas.estado, "pendiente")));
+  if (((res[0] as any)?.affectedRows ?? 0) !== 1) return;
+  await db.delete(reservaDias).where(and(eq(reservaDias.reservaId, id), sql`${reservaDias.expiraAt} IS NOT NULL`));
+}
+
+/**
+ * Suelta una reserva pendiente: primero cierra su pago en Stripe (para que no
+ * se pueda pagar después unos días ya liberados). Si resulta que ya estaba
+ * pagada, la confirma. Si no se puede comprobar, NO libera nada (lo hará el repaso).
+ * Devuelve true si la reserva quedó liberada.
+ */
+async function soltarPendiente(r: Reserva, estado: "cancelada" | "expirada"): Promise<boolean> {
+  if (r.estado !== "pendiente") return false;
+  if (r.stripeSessionId && stripeConfigurado()) {
+    let sesion: SesionCheckout;
+    try {
+      sesion = await leerSesionCheckout(r.stripeSessionId);
+      if (sesion.status === "open") sesion = await caducarSesionCheckout(r.stripeSessionId);
+    } catch (err) {
+      // p. ej. se pagó justo entre medias: se vuelve a mirar.
+      try {
+        sesion = await leerSesionCheckout(r.stripeSessionId);
+      } catch {
+        console.error(`[Reservas] No se ha podido cerrar el pago de la reserva ${r.id}:`, err);
+        return false;
+      }
+    }
+    if (sesion.payment_status === "paid") {
+      await confirmarPagoDeSesion(sesion);
+      return false;
+    }
+    // Pago completado pero aún sin cobrar (no debería pasar: solo tarjeta): no se libera.
+    if (sesion.status !== "expired") return false;
+  }
+  await enExclusiva(() => liberarReserva(r.id, estado));
+  return true;
+}
+
+/** Cierra los pagos abiertos de un teléfono y comprueba que no tenga demasiados. */
+async function soltarPendientesDelTelefono(telefono: string) {
+  const db = await dbObligatoria();
+  const abiertas = await db
+    .select()
+    .from(reservas)
+    .where(and(eq(reservas.estado, "pendiente"), eq(reservas.telefono, telefono)))
+    .limit(10);
+  let quedan = 0;
+  for (const r of abiertas) {
+    const soltada = await soltarPendiente(r, "cancelada").catch(() => false);
+    if (!soltada) quedan++;
+  }
+  if (quedan >= MAX_PENDIENTES_POR_TELEFONO) {
+    throw new ErrorReserva(
+      "CONFLICT",
+      "Ya tienes un pago abierto. Termínalo o espera unos minutos; si necesitas ayuda, escríbenos por WhatsApp."
+    );
+  }
 }
 
 /* ── Confirmar el pago ── */
@@ -269,28 +343,58 @@ async function liberarReserva(id: number, estado: "cancelada" | "expirada") {
  */
 export async function confirmarPagoDeSesion(sesion: SesionCheckout): Promise<Reserva | null> {
   if (sesion.payment_status !== "paid") return null;
-  const id = Number(sesion.metadata?.reservaId ?? sesion.client_reference_id);
-  if (!Number.isFinite(id)) return null;
+  // Solo sesiones creadas por nosotros (llevan reservaId en metadata).
+  const id = Number(sesion.metadata?.reservaId);
+  if (!sesion.metadata?.reservaId || !Number.isFinite(id)) return null;
 
   const { reserva, conflicto } = await enExclusiva(async () => {
     const db = await dbObligatoria();
     const filas = await db.select().from(reservas).where(eq(reservas.id, id)).limit(1);
     const r = filas[0];
-    if (!r) return { reserva: null, conflicto: false };
-    if (r.estado === "pagada" || r.estado === "conflicto") return { reserva: r, conflicto: false };
-    if (sesion.amount_total != null && sesion.amount_total !== r.importeCent) {
-      console.error(`[Reservas] Importe cobrado (${sesion.amount_total}) distinto del de la reserva ${id} (${r.importeCent})`);
+    if (!r) return { reserva: null, conflicto: null };
+    if (r.stripeSessionId && r.stripeSessionId !== sesion.id) {
+      console.error(`[Reservas] La sesión ${sesion.id} no es la de la reserva ${id}: no se confirma`);
+      return { reserva: null, conflicto: null };
+    }
+    if (r.estado === "pagada" || r.estado === "conflicto") {
+      return { reserva: r, conflicto: r.estado === "conflicto" ? "Pagada, pero esos días ya estaban ocupados." : null };
+    }
+    // Anulada por el dueño después de pagar: un aviso repetido de Stripe no la resucita.
+    if (r.pagadaAt) return { reserva: null, conflicto: null };
+
+    let motivoConflicto: string | null = null;
+    if (sesion.amount_total !== r.importeCent || (sesion.currency ?? "eur").toLowerCase() !== "eur") {
+      motivoConflicto = `El importe cobrado (${(sesion.amount_total ?? 0) / 100} ${sesion.currency ?? ""}) no coincide con el de la reserva (${r.importeCent / 100} €). Revísalo en Stripe.`;
     }
 
     const dias = diasEntre(r.entrada, sumarDias(r.salida, -1));
     // Los días tienen que seguir siendo de esta reserva (si el pago llegó tarde
     // y otra los cogió entretanto, es un conflicto que resuelve el dueño).
-    const suyos = await db.select().from(reservaDias).where(inArray(reservaDias.fecha, dias));
-    const deOtra = suyos.filter((x) => x.reservaId !== id && (x.expiraAt == null || x.expiraAt > new Date()));
-    const manuales = await db.select({ fecha: occupiedDates.date }).from(occupiedDates).where(inArray(occupiedDates.date, dias));
-    const hayConflicto = deOtra.length > 0 || manuales.length > 0;
+    const deOtra = await db
+      .select()
+      .from(reservaDias)
+      .where(
+        and(
+          inArray(reservaDias.fecha, dias),
+          sql`${reservaDias.reservaId} <> ${id}`,
+          sql`(${reservaDias.expiraAt} IS NULL OR ${reservaDias.expiraAt} > NOW())`
+        )
+      );
+    // Días ya bloqueados en el calendario, sin contar los que metió esta misma
+    // reserva (si una confirmación anterior se cortó a medias).
+    const propios = await db
+      .select({ fecha: reservaDias.fecha })
+      .from(reservaDias)
+      .where(and(inArray(reservaDias.fecha, dias), eq(reservaDias.reservaId, id), sql`${reservaDias.expiraAt} IS NULL`));
+    const yaSuyos = new Set(propios.map((x) => x.fecha));
+    const manuales = (
+      await db.select({ fecha: occupiedDates.date }).from(occupiedDates).where(inArray(occupiedDates.date, dias))
+    ).filter((x) => !yaSuyos.has(x.fecha));
+    if (!motivoConflicto && (deOtra.length > 0 || manuales.length > 0)) {
+      motivoConflicto = "Pagada, pero esos días ya estaban ocupados. Hay que hablar con el cliente (cambiar fechas o devolver el pago).";
+    }
 
-    if (!hayConflicto) {
+    if (!motivoConflicto) {
       await db.delete(reservaDias).where(and(inArray(reservaDias.fecha, dias), sql`${reservaDias.reservaId} <> ${id}`));
       for (const fecha of dias) {
         await db
@@ -303,35 +407,69 @@ export async function confirmarPagoDeSesion(sesion: SesionCheckout): Promise<Res
     await db
       .update(reservas)
       .set({
-        estado: hayConflicto ? "conflicto" : "pagada",
+        estado: motivoConflicto ? "conflicto" : "pagada",
         pagadaAt: new Date(),
         stripePaymentIntent: sesion.payment_intent ?? null,
         stripeSessionId: sesion.id,
       })
       .where(eq(reservas.id, id));
     const actual = await db.select().from(reservas).where(eq(reservas.id, id)).limit(1);
-    return { reserva: actual[0], conflicto: hayConflicto };
+    return { reserva: actual[0], conflicto: motivoConflicto };
   });
 
   if (reserva) await avisarUnaVez(reserva, conflicto);
   return reserva;
 }
 
-/** Avisa al dueño de una reserva pagada, una sola vez aunque se confirme dos veces. */
-async function avisarUnaVez(r: Reserva, conflicto: boolean) {
+/**
+ * Avisa al dueño de una reserva pagada, una sola vez aunque se confirme dos veces.
+ * Si no sale ni el correo ni el WhatsApp, se deja sin marcar para reintentarlo.
+ */
+async function avisarUnaVez(r: Reserva, conflicto: string | null) {
   const db = await dbObligatoria();
   const res = await db
     .update(reservas)
     .set({ avisadaAt: new Date() })
     .where(and(eq(reservas.id, r.id), sql`${reservas.avisadaAt} IS NULL`));
   if (((res[0] as any)?.affectedRows ?? 0) !== 1) return;
-  const extra = conflicto
-    ? "⚠️ ATENCIÓN: pagada, pero esos días ya estaban ocupados. Hay que hablar con el cliente (cambiar fechas o devolver el pago)."
-    : undefined;
+
+  // El contacto entra en la lista de clientes al pagar (no antes).
+  await createClientIfNotExists({ name: r.nombre, phone: r.telefono }).catch((err) =>
+    console.error("[Reservas] No se ha podido guardar el contacto:", err)
+  );
+
+  const extra = conflicto ? `⚠️ ATENCIÓN: ${conflicto}` : undefined;
   const { correo, whatsapp } = await avisarReservaPagada(r, extra);
   console.log(`[Reservas] Reserva ${r.id} ${conflicto ? "en CONFLICTO" : "pagada"}: aviso correo=${correo} whatsapp=${whatsapp}`);
+  if (!correo && !whatsapp) {
+    await db.update(reservas).set({ avisadaAt: null }).where(eq(reservas.id, r.id));
+  }
   // Al cliente solo si la reserva es buena (en conflicto habla el dueño con él).
   if (!conflicto) await confirmarClienteSiFalta(r);
+}
+
+/** Reintenta el aviso al dueño de las reservas pagadas que aún no lo tienen (48 h). */
+async function reintentarAvisosDueno() {
+  const db = await getDb();
+  if (!db) return;
+  const filas = await db
+    .select()
+    .from(reservas)
+    .where(
+      and(
+        inArray(reservas.estado, ["pagada", "conflicto"]),
+        sql`${reservas.avisadaAt} IS NULL`,
+        sql`${reservas.pagadaAt} > DATE_SUB(NOW(), INTERVAL 48 HOUR)`
+      )
+    )
+    .limit(20);
+  for (const r of filas) {
+    try {
+      await avisarUnaVez(r, r.estado === "conflicto" ? "Pagada, pero con un problema de fechas o importe: revísala en el panel." : null);
+    } catch (err) {
+      console.error(`[Reservas] Reintento de aviso ${r.id}:`, err);
+    }
+  }
 }
 
 /* ── Confirmación al cliente (vale), con reintento ── */
@@ -368,7 +506,6 @@ async function reintentarConfirmacionesCliente() {
     .where(
       and(
         eq(reservas.estado, "pagada"),
-        sql`${reservas.avisadaAt} IS NOT NULL`,
         sql`${reservas.pagadaAt} > DATE_SUB(NOW(), INTERVAL 48 HOUR)`,
         hayCorreo
           ? sql`(${reservas.confirmacionWaAt} IS NULL OR (${reservas.email} IS NOT NULL AND ${reservas.confirmacionEmailAt} IS NULL))`
@@ -413,12 +550,14 @@ export async function repasarReservasPendientes() {
           continue;
         }
         if (sesion.status === "open") continue; // aún puede pagarse
+        if (sesion.status === "complete") continue; // pago en curso: no se sueltan los días
       }
       await enExclusiva(() => liberarReserva(r.id, "expirada"));
     } catch (err) {
       console.error(`[Reservas] Error repasando la reserva ${r.id}:`, err);
     }
   }
+  await reintentarAvisosDueno();
   await reintentarConfirmacionesCliente();
 }
 
@@ -489,19 +628,9 @@ export async function cancelarReservaPendiente(codigo: string) {
   const filas = await db.select().from(reservas).where(eq(reservas.codigo, codigo)).limit(1);
   const r = filas[0];
   if (!r || r.estado !== "pendiente") return;
-  // Por si pagó en otra pestaña: se mira en Stripe antes de liberar.
-  if (r.stripeSessionId && stripeConfigurado()) {
-    try {
-      const sesion = await leerSesionCheckout(r.stripeSessionId);
-      if (sesion.payment_status === "paid") {
-        await confirmarPagoDeSesion(sesion);
-        return;
-      }
-    } catch {
-      return; // ante la duda no se libera: lo hará el repaso
-    }
-  }
-  await enExclusiva(() => liberarReserva(r.id, "cancelada"));
+  // Se cierra el pago en Stripe antes de soltar los días (por si vuelve a la
+  // pestaña del pago); si ya había pagado en otra pestaña, se confirma.
+  await soltarPendiente(r, "cancelada");
 }
 
 /* ── Panel ── */
@@ -514,6 +643,17 @@ export async function listarReservas(limite = 200): Promise<Reserva[]> {
 
 /** El dueño anula una reserva desde el panel: se liberan sus días. */
 export async function anularReservaPanel(id: number) {
+  const db0 = await dbObligatoria();
+  const previa = (await db0.select().from(reservas).where(eq(reservas.id, id)).limit(1))[0];
+  if (!previa) throw new ErrorReserva("NOT_FOUND", "Reserva no encontrada");
+  if (previa.estado === "pendiente") {
+    // Se cierra el pago en Stripe antes de soltar los días.
+    const soltada = await soltarPendiente(previa, "cancelada");
+    if (!soltada) {
+      throw new ErrorReserva("CONFLICT", "No se ha podido cerrar el pago en Stripe (o se acaba de pagar). Vuelve a mirarla en un minuto.");
+    }
+    return;
+  }
   await enExclusiva(async () => {
     const db = await dbObligatoria();
     const filas = await db.select().from(reservas).where(eq(reservas.id, id)).limit(1);

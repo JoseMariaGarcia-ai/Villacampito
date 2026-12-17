@@ -60,11 +60,17 @@ function limitarReservasPorIp(ip: string | undefined) {
   const clave = ip || "desconocida";
   const ahora = Date.now();
   const recientes = (reservasPorIp.get(clave) ?? []).filter((t) => ahora - t < 60 * 60_000);
+  reservasPorIp.set(clave, recientes);
   if (recientes.length >= 6) {
     throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "Demasiados intentos. Escríbenos por WhatsApp y te ayudamos." });
   }
-  recientes.push(ahora);
-  reservasPorIp.set(clave, recientes);
+}
+/** Solo cuentan los pagos que llegan a abrirse (un error del cliente no le gasta intentos). */
+function contarReservaPorIp(ip: string | undefined) {
+  const clave = ip || "desconocida";
+  const lista = reservasPorIp.get(clave) ?? [];
+  lista.push(Date.now());
+  reservasPorIp.set(clave, lista);
   if (reservasPorIp.size > 5000) reservasPorIp.clear();
 }
 
@@ -240,9 +246,9 @@ export const appRouter = router({
       )
       .mutation(async ({ input, ctx }) => {
         limitarReservasPorIp(ctx.req.ip);
-        return conErroresDeReserva(() =>
-          crearReservaYPago({ ...input })
-        );
+        const res = await conErroresDeReserva(() => crearReservaYPago({ ...input }));
+        contarReservaPorIp(ctx.req.ip);
+        return res;
       }),
 
     /** Público: estado de una reserva (página de vuelta del pago). */
@@ -294,8 +300,8 @@ export const appRouter = router({
       .input(
         z.object({
           fechas: z.array(fechaValida).min(1).max(400),
-          precio: z.number().int().min(1).max(50_000).nullable(),
-          minimo: z.number().int().min(1).max(14).nullable(),
+          precio: z.number().int().min(1).max(50_000).nullable().optional(),
+          minimo: z.number().int().min(1).max(7).nullable().optional(),
         })
       )
       .mutation(async ({ input }) => {

@@ -75,6 +75,8 @@ export function crearSesionCheckout(p: {
     {
       mode: "payment",
       locale: "es",
+      // Solo tarjeta (incluye Apple Pay y Google Pay): cobro inmediato, nada de pagos diferidos.
+      payment_method_types: ["card"],
       client_reference_id: String(p.reservaId),
       metadata: { reservaId: String(p.reservaId) },
       line_items: [

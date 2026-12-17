@@ -5,7 +5,7 @@
  * Los precios salen de shared/tarifas.ts (los mismos que cobra el servidor).
  */
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight, Loader2, MessageCircle, CalendarCheck, Info } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import {
@@ -66,6 +66,9 @@ export default function CalendarioReservas() {
   const hoy = new Date();
   const [mes, setMes] = useState(hoy.getMonth() + 1);
   const [anio, setAnio] = useState(hoy.getFullYear());
+  // Al cargar, se abre en el mes del primer día que se puede reservar (el último día
+  // del mes, «mañana» ya es el mes siguiente).
+  const [mesAjustado, setMesAjustado] = useState(false);
   const [inicio, setInicio] = useState<string | null>(null);
   const [fin, setFin] = useState<string | null>(null);
   const [completo, setCompleto] = useState(false);
@@ -78,6 +81,12 @@ export default function CalendarioReservas() {
     [data]
   );
   const primerDia = data?.primerDiaReservable ?? "9999-12-31";
+  useEffect(() => {
+    if (mesAjustado || !data?.primerDiaReservable) return;
+    setMesAjustado(true);
+    setAnio(Number(data.primerDiaReservable.slice(0, 4)));
+    setMes(Number(data.primerDiaReservable.slice(5, 7)));
+  }, [data, mesAjustado]);
 
   const cotizacion: Cotizacion | null = useMemo(() => {
     if (!inicio || !fin || !data) return null;
@@ -104,9 +113,15 @@ export default function CalendarioReservas() {
   const celdas = celdasMes(anio, mes);
   const anterior = () => (mes === 1 ? (setMes(12), setAnio(anio - 1)) : setMes(mes - 1));
   const siguiente = () => (mes === 12 ? (setMes(1), setAnio(anio + 1)) : setMes(mes + 1));
-  const esMesActualOAnterior = anio < hoy.getFullYear() || (anio === hoy.getFullYear() && mes <= hoy.getMonth() + 1);
+  const mesPrimerDia = primerDia.slice(0, 7);
+  const esMesActualOAnterior = `${anio}-${pad(mes)}` <= mesPrimerDia;
 
   const tocarDia = (dia: string) => {
+    // Segundo toque sobre el mismo día: se queda la propuesta (no se recorta por debajo del mínimo).
+    if (inicio && !completo && dia === inicio) {
+      setCompleto(true);
+      return;
+    }
     if (!inicio || completo || dia < inicio) {
       setInicio(dia);
       setFin(finPropuesto(dia, especiales, ajustes));
@@ -167,7 +182,7 @@ export default function CalendarioReservas() {
               : et.tipo === "precio"
               ? `${miles(et.importe)}€${et.minimo ? ` ·${et.minimo}d` : ""}`
               : et.tipo === "minimo2"
-              ? "mín 2"
+              ? `mín ${et.minimo ?? 2}`
               : et.tipo === "semana"
               ? "semana"
               : "consulta";
@@ -211,7 +226,7 @@ export default function CalendarioReservas() {
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 mt-4 pt-3 border-t border-[oklch(0.9_0.005_250)] text-[11px] text-[oklch(0.5_0.01_250)]">
         <span>Precio por día</span>
         <span>· mín 2: fin de semana de 2 días</span>
-        {ajustes.size > 0 && <span>· «·3d»: mínimo 3 días</span>}
+        {Array.from(ajustes.values()).some((a) => (a.minimo ?? 0) > 1) && <span>· «·3d»: mínimo 3 días</span>}
         <span>· semana: de lunes a lunes</span>
         <span>· consulta: precio especial</span>
         <span className="text-red-500 line-through">ocupado</span>
@@ -286,7 +301,8 @@ function ResumenSeleccion({
               {cotizacion.concepto}
               <span className="block text-xs text-[oklch(0.55_0.01_250)]">
                 {cotizacion.concepto === `${n} días` ? "" : `${n} día${n === 1 ? "" : "s"}`}
-                {!completo && (cotizacion.concepto === `${n} días` ? "" : " · ") + "toca otro día para cambiar la salida"}
+                {(cotizacion.concepto === `${n} días` ? "" : " · ") +
+                  (completo ? "toca un día para empezar otra selección" : "toca otro día para cambiar la salida")}
               </span>
             </div>
             <p className="font-heading text-2xl font-bold text-[oklch(0.28_0.07_245)]">{euros(cotizacion.importe)}</p>
