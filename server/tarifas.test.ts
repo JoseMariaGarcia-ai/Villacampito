@@ -75,8 +75,11 @@ describe("tarifas: precio de una estancia", () => {
     expect(cotizar("2026-02-03", "2026-02-03", ctx({ primerDiaReservable: "2026-02-10" })).tipo).toBe("consultar");
   });
 
-  it("cambio de temporada, consultar", () => {
-    expect(cotizar("2026-03-30", "2026-04-02", ctx()).tipo).toBe("consultar");
+  it("cambio de temporada: cada día con su tarifa y el 20 % entre semana", () => {
+    // lunes 30 y martes 31 de marzo (baja) + miércoles 1 y jueves 2 de abril
+    const partes = ["2026-03-30", "2026-03-31", "2026-04-01", "2026-04-02"].map((d) => cotizar(d, d, ctx()));
+    const suma = partes.reduce((a, c) => a + (c.tipo === "precio" ? c.importe : NaN), 0);
+    expect(cotizar("2026-03-30", "2026-04-02", ctx())).toMatchObject({ tipo: "precio", importe: Math.round(suma * 0.8) });
   });
 
   it("varios días seguidos: cada día a su precio y el fin de semana con su pack", () => {
@@ -259,5 +262,39 @@ describe("revisión de FlavIA: tarifas", () => {
   it("«se alquila solo» en agosto sin precio sigue siendo semana", () => {
     const ajustes = new Map([["2026-08-05", { precio: null, minimo: 1 }]]);
     expect(textoMinimo("2026-08-05", new Set(), ajustes)).toMatch(/semanas completas/);
+  });
+});
+
+describe("estancias que cruzan dos temporadas: cada día con su tarifa", () => {
+  it("jueves de abril y fin de semana de mayo", () => {
+    // jueves 30/04 (abril, entre semana) + viernes 1, sábado 2 y domingo 3 de mayo (pack de 3 días de mayo)
+    const c = cotizar("2026-04-30", "2026-05-03", ctx());
+    expect(c).toMatchObject({ tipo: "precio" });
+    const abril = cotizar("2026-04-30", "2026-04-30", ctx());
+    const mayo = cotizar("2026-05-01", "2026-05-03", ctx());
+    if (c.tipo === "precio" && abril.tipo === "precio" && mayo.tipo === "precio") {
+      expect(c.importe).toBe(abril.importe + mayo.importe);
+    }
+  });
+  it("del 15 al 16 de septiembre: un día de cada tramo y el 20 % entre semana", () => {
+    const a = cotizar("2026-09-15", "2026-09-15", ctx());
+    const b = cotizar("2026-09-16", "2026-09-16", ctx());
+    const c = cotizar("2026-09-15", "2026-09-16", ctx());
+    if (a.tipo === "precio" && b.tipo === "precio") {
+      expect(c).toMatchObject({ tipo: "precio", importe: Math.round((a.importe + b.importe) * 0.8) });
+    }
+  });
+  it("fin de semana de verano y semana de agosto", () => {
+    // sábado 1 y domingo 2 de agosto (verano, pack de 2) + semana del lunes 3
+    expect(cotizar("2026-08-01", "2026-08-09", ctx())).toMatchObject({ tipo: "precio", importe: 1550 + 3500 });
+  });
+  it("entrar en agosto sin semana completa no se puede", () => {
+    expect(cotizar("2026-08-01", "2026-08-05", ctx())).toMatchObject({ tipo: "no_disponible" });
+  });
+  it("fin de semana partido entre dos temporadas: cada día su parte del pack", () => {
+    // jueves 11 de junio de 2026 (mayo-junio) y viernes 12 a domingo 14 (verano)
+    const c = cotizar("2026-06-11", "2026-06-14", ctx());
+    const jueves = cotizar("2026-06-11", "2026-06-11", ctx());
+    if (c.tipo === "precio" && jueves.tipo === "precio") expect(c.importe).toBe(jueves.importe + 1850);
   });
 });

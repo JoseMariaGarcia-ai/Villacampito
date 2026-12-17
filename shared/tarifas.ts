@@ -305,7 +305,9 @@ export function cotizar(primero: string, ultimo: string, ctx: ContextoCotizacion
   // Días que van «fuera de tabla» (especiales o sin tarifa, ya con precio a mano).
   const fueraDeTabla = (d: string) => ctx.especiales.has(d) || !temporadaDe(d);
   const tarifas = new Set(dias.filter((d) => !fueraDeTabla(d)).map((d) => temporadaDe(d)!.precios));
-  if (tarifas.size !== 1) return consultar("Tu estancia cambia de temporada: escríbenos y te damos el precio.");
+  // Estancia que cruza dos temporadas: cada día con la tarifa de la suya.
+  if (tarifas.size > 1) return cotizarVariasTemporadas(dias, ctx, base);
+  if (tarifas.size !== 1) return consultar("Escríbenos y te damos el precio.");
   const p = Array.from(tarifas)[0];
   const ds = diaSemana(primero);
 
@@ -437,6 +439,124 @@ export function cotizar(primero: string, ultimo: string, ctx: ContextoCotizacion
   }
   if (descuento > 0 && !topeSemana && !esSemana) concepto += ` (−${Math.round(DESCUENTO_ENTRE_SEMANA * 100)} % entre semana)`;
   return ok(total, concepto);
+}
+
+/**
+ * Estancia que cruza temporadas (decisión del dueño, 17/12/2026): cada día va
+ * con la tarifa de SU temporada, con las mismas reglas que dentro de una:
+ * - fin de semana: cada día vale su parte del pack de su temporada (viernes y
+ *   sábado, la mitad del pack de 2 días; el domingo tras viernes y sábado, lo
+ *   que va del pack de 2 al de 3), aunque el pack quede partido entre dos;
+ * - agosto (solo semanas): su parte tiene que ser de semanas completas de lunes
+ *   a lunes; 2 o más semanas, 20 % en esa parte;
+ * - 2 o más días de lunes a jueves fuera de agosto: 20 % en esos días;
+ * - un precio a mano sustituye la parte del día, como siempre.
+ * Fuera de agosto, más de 7 días: a consultar (igual que en una temporada).
+ */
+function cotizarVariasTemporadas(
+  dias: string[],
+  ctx: ContextoCotizacion,
+  base: { dias: string[]; entrada: string; salida: string }
+): Cotizacion {
+  const ajustes = ctx.ajustes ?? SIN_AJUSTES;
+  const precioAMano = (d: string) => ajustes.get(d)?.precio ?? null;
+  const fueraDeTabla = (d: string) => ctx.especiales.has(d) || !temporadaDe(d);
+  const tarifa = (d: string) => temporadaDe(d)!.precios;
+  const consultar = (motivo: string): Cotizacion => ({ tipo: "consultar", motivo, ...base });
+  const n = dias.length;
+  const enAgosto = (d: string) => !fueraDeTabla(d) && tarifa(d).soloSemanas === true;
+
+  let total = 0;
+  const entreSemana: number[] = [];
+
+  // Parte de agosto: semanas completas de lunes a lunes.
+  const agosto = dias.filter(enAgosto);
+  if (agosto.length) {
+    const p = tarifa(agosto[0]);
+    if (p.semana == null || diaSemana(agosto[0]) !== 1 || agosto.length % 7 !== 0) {
+      return { tipo: "no_disponible", motivo: TEXTO_SEMANAS_AGOSTO, ...base };
+    }
+    const bruto = agosto.reduce((acc, d) => acc + (precioAMano(d) ?? tarifa(d).semana! / 7), 0);
+    total += agosto.length / 7 >= 2 ? bruto * (1 - DESCUENTO_SEMANAS_AGOSTO) : bruto;
+  }
+  const resto = dias.filter((d) => !enAgosto(d));
+  if (resto.length > 7) return consultar("Para estancias de más de una semana, escríbenos y te damos precio.");
+
+  /** Valor de un día dentro de un pack: su parte, o la proporción de su precio a mano. */
+  const valor = (d: string, parte: number): number => {
+    const m = precioAMano(d);
+    if (m == null) return parte;
+    const suelto = precioSuelto(tarifa(d), diaSemana(d));
+    return suelto != null && suelto > 0 ? Math.round((m * parte) / suelto) : m;
+  };
+  const seguidos = (i: number, k: number) => {
+    for (let j = i; j < i + k; j++) {
+      if (j >= dias.length || enAgosto(dias[j]) || fueraDeTabla(dias[j])) return false;
+      if (j > i && dias[j] !== sumarDias(dias[j - 1], 1)) return false;
+    }
+    return true;
+  };
+  const mitad = (p: PreciosTemporada) => Math.round(p.finde2! / 2);
+
+  for (let i = 0; i < dias.length; ) {
+    const d = dias[i];
+    if (enAgosto(d)) {
+      i++;
+      continue;
+    }
+    const m = precioAMano(d);
+    if (fueraDeTabla(d)) {
+      total += m!;
+      i++;
+      continue;
+    }
+    const ds = diaSemana(d);
+    // Viernes a domingo (cada día con el pack de su temporada).
+    if (ds === 5 && seguidos(i, 3)) {
+      const [v, sa, dom] = [tarifa(dias[i]), tarifa(dias[i + 1]), tarifa(dias[i + 2])];
+      if (v.finde2 != null && sa.finde2 != null && dom.finde2 != null && dom.finde3 != null) {
+        total += valor(dias[i], mitad(v)) + valor(dias[i + 1], sa.finde2 - mitad(sa)) + valor(dias[i + 2], dom.finde3 - dom.finde2);
+        i += 3;
+        continue;
+      }
+    }
+    // Viernes y sábado, o sábado y domingo.
+    if ((ds === 5 || ds === 6) && seguidos(i, 2)) {
+      const [a, b] = [tarifa(dias[i]), tarifa(dias[i + 1])];
+      if (a.finde2 != null && b.finde2 != null) {
+        total += valor(dias[i], mitad(a)) + valor(dias[i + 1], b.finde2 - mitad(b));
+        i += 2;
+        continue;
+      }
+    }
+    const suelto = precioSuelto(tarifa(d), ds);
+    if (suelto == null) {
+      if (m != null && ajustes.get(d)?.minimo === 1) {
+        total += m;
+        i++;
+        continue;
+      }
+      return consultar(
+        ds === 0
+          ? "En estas fechas el fin de semana se alquila entrando el viernes o el sábado: escríbenos y te ayudamos."
+          : "Para esas fechas el precio se da a medida: escríbenos por WhatsApp y te lo damos al momento."
+      );
+    }
+    const v = m ?? suelto;
+    total += v;
+    if (ds >= 1 && ds <= 4) entreSemana.push(v);
+    i++;
+  }
+
+  let concepto = `${n} días (cada día con su temporada)`;
+  if (entreSemana.length >= 2) {
+    total -= entreSemana.reduce((a, b) => a + b, 0) * DESCUENTO_ENTRE_SEMANA;
+    concepto += ` (−${Math.round(DESCUENTO_ENTRE_SEMANA * 100)} % entre semana)`;
+  }
+  if (agosto.length / 7 >= 2) concepto += ` (−${Math.round(DESCUENTO_SEMANAS_AGOSTO * 100)} % en las semanas de agosto)`;
+  total = Math.round(total);
+  if (total <= 0) return consultar("Escríbenos y te damos el precio.");
+  return { tipo: "precio", importe: total, concepto, ...base };
 }
 
 /* ── Tabla de tarifas de la web ── */
