@@ -250,8 +250,9 @@ export const appRouter = router({
         try {
           return await conErroresDeReserva(() => crearReservaYPago({ ...input }));
         } catch (err) {
-          // Un error de datos o de fechas no gasta intento (sí los fallos al abrir el pago).
-          if (err instanceof TRPCError && (err.code === "BAD_REQUEST" || err.code === "CONFLICT")) {
+          // Un error de datos no gasta intento: se rechaza antes de tocar nada.
+          // Un conflicto sí lo gasta (no se puede probar sin límite).
+          if (err instanceof TRPCError && err.code === "BAD_REQUEST") {
             devolverIntentoPorIp(ctx.req.ip);
           }
           throw err;

@@ -21,6 +21,7 @@ import {
   getConversationByJid,
   getLastInboundMessageId,
   existsMessageWithWaId,
+  getConversationByPhone,
 } from "./whatsapp.db";
 import { esChatIndividual, telefonoDelChat } from "./whatsappUtil";
 import {
@@ -30,7 +31,8 @@ import {
   esMensajeHumanoDesdeMovil,
   textoDelMensaje,
 } from "./pausaHumana";
-import { generateReply } from "./claude.service";
+import { generateReply, type RespuestaIA } from "./claude.service";
+import { cancelarReservaPendiente } from "./reservas";
 import { createClientIfNotExists, getDb } from "./db";
 
 const AUTH_KEY_PREFIX = "baileys-auth-";
@@ -790,31 +792,42 @@ async function responderConIA(jid: string, conversationId: number, mensajeId: nu
   await esperar(ESPERA_AGRUPAR_MS);
   if (!(await puedeContestar(jid, conversationId, mensajeId))) return;
 
-  let reply: string;
+  let respuesta: RespuestaIA;
   try {
-    reply = await generateReply(conversationId, body);
+    respuesta = await generateReply(conversationId, body);
   } catch (err) {
     console.error(`[Baileys] Claude ha fallado en ${jid}, se reintenta en ${REINTENTO_CLAUDE_MS / 1000} s:`, err);
     await esperar(REINTENTO_CLAUDE_MS);
     if (!(await puedeContestar(jid, conversationId, mensajeId))) return;
-    reply = await generateReply(conversationId, body);
+    respuesta = await generateReply(conversationId, body);
   }
-
-  // Mientras Claude pensaba pudo contestar una persona o escribir otra vez el cliente.
-  if (!(await puedeContestar(jid, conversationId, mensajeId))) {
-    console.log(`[Baileys] Respuesta de la IA descartada en ${jid}: la conversación ha seguido`);
-    return;
+  const reply = respuesta.texto;
+  // Reserva preparada en ESTE turno: si el mensaje con su enlace no llega a
+  // salir (por lo que sea, también un error), sus días se sueltan.
+  const reservaNueva = respuesta.reserva?.nueva ? respuesta.reserva : null;
+  let enviado = false;
+  try {
+    // Mientras Claude pensaba pudo contestar una persona o escribir otra vez el cliente.
+    // Con una reserva preparada el enlace se manda igual si el cliente ha seguido
+    // escribiendo (lo ve el turno siguiente), pero no si ha intervenido una persona.
+    if (!(await puedeContestar(jid, conversationId, respuesta.reserva ? null : mensajeId))) {
+      console.log(`[Baileys] Respuesta de la IA descartada en ${jid}: la conversación ha seguido`);
+      return;
+    }
+    // Se envía con la conexión ACTUAL (puede haberse reconectado mientras tanto).
+    const s = sock;
+    if (!s || connectionStatus !== "open") {
+      console.warn(`[Baileys] Respuesta de la IA sin enviar en ${jid}: WhatsApp no está conectado`);
+      return;
+    }
+    const messageId = nuevoIdPropio();
+    await s.sendMessage(jid, { text: reply }, { messageId });
+    enviado = true;
+    await saveMessage(conversationId, "outbound_ai", reply, messageId);
+    await updateConversationPreview(conversationId, reply, false);
+  } finally {
+    if (reservaNueva && !enviado) await cancelarReservaPendiente(reservaNueva.codigo).catch(() => undefined);
   }
-  // Se envía con la conexión ACTUAL (puede haberse reconectado mientras tanto).
-  const s = sock;
-  if (!s || connectionStatus !== "open") {
-    console.warn(`[Baileys] Respuesta de la IA sin enviar en ${jid}: WhatsApp no está conectado`);
-    return;
-  }
-  const messageId = nuevoIdPropio();
-  await s.sendMessage(jid, { text: reply }, { messageId });
-  await saveMessage(conversationId, "outbound_ai", reply, messageId);
-  await updateConversationPreview(conversationId, reply, false);
 }
 
 /**
@@ -889,20 +902,38 @@ export async function sendManualMessage(jid: string, text: string): Promise<stri
  * reserva nueva al dueño). Devuelve false si WhatsApp no está conectado o
  * falla el envío; nunca lanza.
  */
-export async function enviarAvisoWhatsapp(telefono: string, texto: string): Promise<boolean> {
+export async function enviarAvisoWhatsapp(
+  telefono: string,
+  texto: string,
+  opciones: { guardarEnChat?: boolean } = {}
+): Promise<boolean> {
   const s = sock;
   if (!s || connectionStatus !== "open") {
     console.warn("[Avisos] WhatsApp no está conectado: aviso sin enviar");
     return false;
   }
+  const tel = telefono.replace(/\D/g, "");
+  const messageId = nuevoIdPropio();
   try {
-    const jid = `${telefono.replace(/\D/g, "")}@s.whatsapp.net`;
-    await s.sendMessage(jid, { text: texto }, { messageId: nuevoIdPropio() });
-    return true;
+    await s.sendMessage(`${tel}@s.whatsapp.net`, { text: texto }, { messageId });
   } catch (err) {
     console.error("[Avisos] No se ha podido enviar el WhatsApp:", err);
     return false;
   }
+  // El vale de la reserva queda en la conversación del cliente: así FlavIA y
+  // el panel ven que ya se le ha confirmado.
+  if (opciones.guardarEnChat) {
+    try {
+      const conv = (await getConversationByPhone(tel)) ?? (await getOrCreateConversation(`${tel}@s.whatsapp.net`, undefined, tel));
+      if (conv) {
+        await saveMessage(conv.id, "outbound_ai", texto, messageId);
+        await updateConversationPreview(conv.id, texto, false);
+      }
+    } catch (err) {
+      console.error("[Avisos] WhatsApp enviado pero no guardado en la conversación:", err);
+    }
+  }
+  return true;
 }
 
 /**

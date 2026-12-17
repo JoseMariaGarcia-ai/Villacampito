@@ -208,7 +208,8 @@ export const TEXTO_SEMANAS_AGOSTO = "En agosto se reserva por semanas completas,
 export function textoMinimo(f: string, especiales: ReadonlySet<string>, ajustes: AjustesDias = SIN_AJUSTES): string | null {
   const a = ajustes.get(f);
   const enAgosto = !especiales.has(f) && temporadaDe(f)?.precios.soloSemanas === true;
-  if (enAgosto && a?.minimo !== 1) return TEXTO_SEMANAS_AGOSTO;
+  // «Se alquila solo» en agosto solo vale con precio propio.
+  if (enAgosto && (a?.minimo !== 1 || a?.precio == null)) return TEXTO_SEMANAS_AGOSTO;
   if (a?.minimo != null) return a.minimo > 1 ? `En esta fecha la reserva mínima es de ${a.minimo} días.` : null;
   const e = etiquetaDia(f, especiales, ajustes);
   if (e.tipo === "minimo2") return TEXTO_MINIMO_FINDE;
@@ -220,7 +221,7 @@ export function textoMinimo(f: string, especiales: ReadonlySet<string>, ajustes:
 /** Días mínimos de una estancia que empiece por `f` (para proponer la salida en el calendario). */
 export function minimoDelDia(f: string, especiales: ReadonlySet<string>, ajustes: AjustesDias = SIN_AJUSTES): number {
   const a = ajustes.get(f);
-  if (!especiales.has(f) && temporadaDe(f)?.precios.soloSemanas && a?.minimo !== 1) return 7;
+  if (!especiales.has(f) && temporadaDe(f)?.precios.soloSemanas && (a?.minimo !== 1 || a?.precio == null)) return 7;
   if (a?.minimo != null) return a.minimo;
   const e = etiquetaDia(f, especiales, ajustes);
   if (e.tipo === "minimo2") return 2;
@@ -273,6 +274,8 @@ export function cotizar(primero: string, ultimo: string, ctx: ContextoCotizacion
   // Mínimo de días puesto a mano en algún día de la estancia.
   for (const d of dias) {
     const m = ajustes.get(d)?.minimo;
+    // En agosto se reserva por semanas: un mínimo a mano allí no cambia la regla.
+    if (!ctx.especiales.has(d) && temporadaDe(d)?.precios.soloSemanas) continue;
     if (m != null && n < m) {
       return {
         tipo: "no_disponible",
@@ -432,7 +435,7 @@ export function cotizar(primero: string, ultimo: string, ctx: ContextoCotizacion
   } else {
     concepto = `${n} días`;
   }
-  if (descuento > 0 && !topeSemana) concepto += ` (−${Math.round(DESCUENTO_ENTRE_SEMANA * 100)} % entre semana)`;
+  if (descuento > 0 && !topeSemana && !esSemana) concepto += ` (−${Math.round(DESCUENTO_ENTRE_SEMANA * 100)} % entre semana)`;
   return ok(total, concepto);
 }
 

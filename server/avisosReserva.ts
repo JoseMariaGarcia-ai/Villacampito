@@ -195,7 +195,7 @@ export async function confirmarAlCliente(
   const { enviarAvisoWhatsapp } = await import("./baileys.service");
   const correo = correoVale(r);
   const [wa, email] = await Promise.all([
-    yaEnviado.wa ? Promise.resolve(true) : enviarAvisoWhatsapp(r.telefono, textoWhatsappCliente(r)),
+    yaEnviado.wa ? Promise.resolve(true) : enviarAvisoWhatsapp(r.telefono, textoWhatsappCliente(r), { guardarEnChat: true }),
     yaEnviado.email || !r.email
       ? Promise.resolve(yaEnviado.email)
       : enviarCorreo({ para: [r.email], asunto: correo.asunto, texto: correo.texto, html: correo.html }),
@@ -217,4 +217,40 @@ export async function avisarReservaPagada(r: Reserva, extra?: string): Promise<{
     ),
   ]);
   return { correo, whatsapp };
+}
+
+/**
+ * El cliente quiere reservar por WhatsApp y el pago online no está activo (o no
+ * se ha podido abrir): se avisa al dueño con los datos para que le escriba él.
+ */
+export async function avisarSolicitudReservaWhatsapp(d: {
+  nombre: string;
+  telefono: string;
+  email: string;
+  personas: number;
+  entrada: string;
+  salida: string;
+  importe: number;
+  motivo: string;
+}): Promise<boolean> {
+  const lineas = [
+    d.motivo,
+    `Nombre: ${d.nombre}`,
+    `Teléfono: +${d.telefono}`,
+    `Entrada: ${fechaLarga(d.entrada)} a las ${HORA_ENTRADA}`,
+    `Salida: ${fechaLarga(d.salida)} a las ${HORA_SALIDA}`,
+    `Importe: ${euros(d.importe)} (sin pagar)`,
+    `Personas: ${d.personas}`,
+    `Correo: ${d.email}`,
+  ];
+  const asunto = `Quiere reservar por WhatsApp: ${d.nombre}, ${fechaLarga(d.entrada)}`;
+  const { enviarAvisoWhatsapp } = await import("./baileys.service");
+  const [correo, whatsapp] = await Promise.all([
+    enviarCorreoAviso(asunto, lineas, d.email),
+    enviarAvisoWhatsapp(
+      process.env.AVISO_WHATSAPP?.trim() || WHATSAPP_DUENO_POR_DEFECTO,
+      [`📲 *Solicitud de reserva por WhatsApp*`, "", ...lineas].join("\n")
+    ),
+  ]);
+  return correo || whatsapp;
 }

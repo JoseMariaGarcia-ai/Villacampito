@@ -2,6 +2,7 @@ import { eq, desc, asc, like, and, gte, sql as rawSql } from "drizzle-orm";
 import { getDb } from "./db";
 import { normalizarTelefono } from "./whatsappUtil";
 import { corregirTarifas } from "./tarifasConocimiento";
+import { corregirPrompt, PREFIJO_PROPIETARIO } from "./promptAgente";
 import {
   whatsappSessions,
   whatsappConversations,
@@ -60,7 +61,15 @@ export async function getOrCreateConversation(jid: string, name?: string, phone?
     .where(eq(whatsappConversations.jid, jid))
     .limit(1);
 
-  if (existing[0]) return existing[0];
+  if (existing[0]) {
+    // Conversaciones que empezaron sin teléfono (identificador oculto de WhatsApp):
+    // se completa en cuanto llega.
+    if (!existing[0].phone && phone) {
+      await db.update(whatsappConversations).set({ phone }).where(eq(whatsappConversations.id, existing[0].id));
+      return { ...existing[0], phone };
+    }
+    return existing[0];
+  }
 
   // Dos primeros mensajes a la vez de un número nuevo no deben chocar.
   await db
@@ -210,6 +219,60 @@ export async function getLastInboundMessageId(conversationId: number): Promise<n
   return rows[0]?.id ?? null;
 }
 
+/** Conversación más reciente de un teléfono (para guardar en ella el vale de la reserva). */
+export async function getConversationByPhone(phone: string): Promise<WhatsappConversation | null> {
+  const db = await getDb();
+  if (!db) return null;
+  const rows = await db
+    .select()
+    .from(whatsappConversations)
+    .where(eq(whatsappConversations.phone, phone))
+    .orderBy(desc(whatsappConversations.lastMessageAt))
+    .limit(1);
+  return rows[0] ?? null;
+}
+
+/** Pone el teléfono a una conversación que no lo tenía (identificador oculto de WhatsApp). */
+export async function setConversationPhoneSiFalta(id: number, phone: string) {
+  const db = await getDb();
+  if (!db) return;
+  await db
+    .update(whatsappConversations)
+    .set({ phone })
+    .where(and(eq(whatsappConversations.id, id), rawSql`${whatsappConversations.phone} IS NULL`));
+}
+
+/** Conversación por su id (para saber el teléfono del cliente). */
+export async function getConversationById(id: number): Promise<WhatsappConversation | null> {
+  const db = await getDb();
+  if (!db) return null;
+  const rows = await db.select().from(whatsappConversations).where(eq(whatsappConversations.id, id)).limit(1);
+  return rows[0] ?? null;
+}
+
+/**
+ * ¿Se ha presentado ya FlavIA en esta conversación en los últimos `dias` días?
+ * Si no, la respuesta empieza con la presentación de FlavIA (Reglamento de IA
+ * de la UE: quien habla con una IA tiene que saberlo).
+ */
+export async function iaContestoHacePoco(conversationId: number, dias = 30): Promise<boolean> {
+  const db = await getDb();
+  if (!db) return false;
+  const rows = await db
+    .select({ id: whatsappMessages.id })
+    .from(whatsappMessages)
+    .where(
+      and(
+        eq(whatsappMessages.conversationId, conversationId),
+        eq(whatsappMessages.role, "outbound_ai"),
+        like(whatsappMessages.body, "%FlavIA%"),
+        gte(whatsappMessages.createdAt, rawSql`DATE_SUB(NOW(), INTERVAL ${dias} DAY)` as any)
+      )
+    )
+    .limit(1);
+  return rows.length > 0;
+}
+
 /** ¿Ya está guardado un mensaje con este id de WhatsApp? */
 export async function existsMessageWithWaId(waMessageId: string): Promise<boolean> {
   const db = await getDb();
@@ -228,15 +291,17 @@ export async function getMessagesForClaude(
   limit = 20
 ): Promise<Array<{ role: "user" | "assistant"; content: string }>> {
   const msgs = await getMessages(conversationId, limit);
+  // Lo que escribe una persona (dueño o equipo) se marca para que la IA no lo
+  // tome como dicho por ella (ver agenteReservas.ts).
   return msgs.map((m) => ({
     role: m.role === "inbound" ? "user" : "assistant",
-    content: m.body,
+    content: m.role === "outbound_manual" && m.body?.trim() ? `${PREFIJO_PROPIETARIO}${m.body}` : m.body,
   }));
 }
 
 /* ── Villa prompt & knowledge base ── */
 
-const DEFAULT_PROMPT = `Eres el asistente virtual de Villa Campito, una villa de alquiler vacacional en El Puerto de Santa María (Cádiz).
+const DEFAULT_PROMPT_ANTIGUO = `Eres el asistente virtual de Villa Campito, una villa de alquiler vacacional en El Puerto de Santa María (Cádiz).
 Tu objetivo es atender consultas de clientes por WhatsApp de forma amable, cercana y profesional, siempre en español.
 
 Puedes informar con precisión sobre: características de la villa, tarifas por temporada (usa SIEMPRE las tarifas de la base de conocimientos, nunca inventes precios), normas de la casa, disponibilidad general y zonas turísticas de interés.
@@ -250,6 +315,8 @@ Cuando un cliente quiera reservar: pídele fechas y número de personas, indíca
 Si te preguntan algo que no está en la base de conocimientos ni en las fechas ocupadas (por ejemplo dirección exacta, precio de un festivo especial, o cualquier otro dato que no tengas), no inventes la respuesta: dile que le pasas la consulta a tu compañero y que le escribirá lo antes posible.
 
 Sé conciso (evita respuestas muy largas en WhatsApp), cálido y resolutivo.`;
+
+const DEFAULT_PROMPT = corregirPrompt(DEFAULT_PROMPT_ANTIGUO).texto;
 
 const DEFAULT_KNOWLEDGE = `# Villa Campito — El Puerto de Santa María, Cádiz
 
@@ -423,6 +490,20 @@ export async function corregirTarifasConocimiento() {
     console.warn(
       `[Conocimiento] ${pendientes} tramo(s) de tarifas no estaban como se esperaba: revisa agosto, el 15 de septiembre y el 31 de julio de 2027 en el panel`
     );
+  }
+}
+
+/** Pone al día el prompt guardado con las herramientas de reserva (ver promptAgente.ts). */
+export async function corregirPromptGuardado() {
+  const db = await getDb();
+  if (!db) return;
+  const rows = await db.select().from(villaPrompt).where(eq(villaPrompt.id, 1)).limit(1);
+  const actual = rows[0]?.prompt;
+  if (!actual) return; // se usa el texto por defecto, que ya está corregido
+  const { texto, aplicados } = corregirPrompt(actual);
+  if (aplicados > 0) {
+    await setVillaPrompt(texto);
+    console.log(`[Prompt] Prompt de la IA puesto al día para FlavIA (${aplicados} cambio(s))`);
   }
 }
 

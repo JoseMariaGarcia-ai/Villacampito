@@ -14,7 +14,7 @@ import { randomBytes } from "crypto";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { getDb, createClientIfNotExists } from "./db";
 import { reservas, reservaDias, fechasEspeciales, diaAjustes, occupiedDates, type Reserva } from "../drizzle/schema";
-import { cotizar, diasEntre, sumarDias, fechaCorta, esFechaValida, FECHAS_ESPECIALES_INICIALES, type AjusteDia, type Cotizacion } from "../shared/tarifas";
+import { cotizar, diasEntre, sumarDias, fechaCorta, esFechaValida, FECHAS_ESPECIALES_INICIALES, type AjusteDia, type Cotizacion, type ContextoCotizacion } from "../shared/tarifas";
 import { hoyEnMadrid, normalizarTelefono } from "./whatsappUtil";
 import { stripeConfigurado, crearSesionCheckout, leerSesionCheckout, caducarSesionCheckout, type SesionCheckout } from "./stripe";
 import { avisarReservaPagada, enviarCorreoAviso, lineasAviso, confirmarAlCliente, localizador } from "./avisosReserva";
@@ -137,18 +137,25 @@ function mapaAjustes(lista: AjusteGuardado[]): Map<string, AjusteDia> {
 
 /* ── Disponibilidad ── */
 
-/** Días que no se pueden reservar: marcados a mano, reservas pagadas y días apartados. */
-export async function diasNoDisponibles(): Promise<Set<string>> {
+/**
+ * Días que no se pueden reservar: marcados a mano, reservas pagadas y días apartados.
+ * Con `telefonoPropio`, no cuentan los días apartados por un pago en curso de ese
+ * mismo teléfono (al volver a reservar, ese pago se cierra y sus días se sueltan).
+ */
+export async function diasNoDisponibles(telefonoPropio?: string | null): Promise<Set<string>> {
   const db = await getDb();
   if (!db) return new Set();
   const [manual, reservados] = await Promise.all([
     db.select({ fecha: occupiedDates.date }).from(occupiedDates),
     db
-      .select({ fecha: reservaDias.fecha })
+      .select({ fecha: reservaDias.fecha, telefono: reservas.telefono, estado: reservas.estado })
       .from(reservaDias)
+      .leftJoin(reservas, eq(reservas.id, reservaDias.reservaId))
       .where(sql`${reservaDias.expiraAt} IS NULL OR ${reservaDias.expiraAt} > NOW()`),
   ]);
-  return new Set([...manual.map((r) => r.fecha), ...reservados.map((r) => r.fecha)]);
+  const propios = (r: { telefono: string | null; estado: string | null }) =>
+    !!telefonoPropio && r.estado === "pendiente" && r.telefono === telefonoPropio;
+  return new Set([...manual.map((r) => r.fecha), ...reservados.filter((r) => !propios(r)).map((r) => r.fecha)]);
 }
 
 export async function disponibilidad() {
@@ -163,14 +170,27 @@ export async function disponibilidad() {
   };
 }
 
-export async function cotizarEnServidor(primero: string, ultimo: string): Promise<Cotizacion> {
-  const [ocupados, especiales, ajustes] = await Promise.all([diasNoDisponibles(), listarFechasEspeciales(), listarAjustes()]);
-  return cotizar(primero, ultimo, {
+/** Días ocupados, fechas especiales y ajustes del panel, para cotizar o pintar el calendario. */
+export async function contextoCalendario(telefonoPropio?: string | null): Promise<ContextoCotizacion & { ajustes: Map<string, AjusteDia> }> {
+  const [ocupados, especiales, ajustes] = await Promise.all([diasNoDisponibles(telefonoPropio), listarFechasEspeciales(), listarAjustes()]);
+  return {
     ocupados,
     especiales: new Set(especiales.map((e) => e.fecha)),
     ajustes: mapaAjustes(ajustes),
     primerDiaReservable: primerDiaReservable(),
-  });
+  };
+}
+
+export async function cotizarEnServidor(primero: string, ultimo: string, telefonoPropio?: string | null): Promise<Cotizacion> {
+  return cotizar(primero, ultimo, await contextoCalendario(telefonoPropio));
+}
+
+/** Comprueba fechas e importe; lanza el error que verá el cliente. */
+function exigirPrecio(cot: Cotizacion, importeVisto: number): asserts cot is Extract<Cotizacion, { tipo: "precio" }> {
+  if (cot.tipo !== "precio") throw new ErrorReserva(cot.tipo === "no_disponible" ? "CONFLICT" : "BAD_REQUEST", cot.motivo);
+  if (Math.round(cot.importe * 100) !== Math.round(importeVisto * 100)) {
+    throw new ErrorReserva("CONFLICT", `El precio de esas fechas es ${cot.importe} €. Revisa el resumen antes de pagar.`);
+  }
 }
 
 /* ── Crear la reserva e ir a pagar ── */
@@ -185,6 +205,8 @@ export type DatosReserva = {
   aceptaNormas: boolean;
   /** Importe que vio el cliente, en euros: si no coincide con el real, se avisa. */
   importeVisto: number;
+  /** El teléfono es el del propio WhatsApp del cliente (FlavIA): puede cerrar sus pagos abiertos aunque cambie el correo. */
+  telefonoVerificado?: boolean;
 };
 
 export async function crearReservaYPago(d: DatosReserva): Promise<{ url: string; codigo: string }> {
@@ -204,17 +226,19 @@ export async function crearReservaYPago(d: DatosReserva): Promise<{ url: string;
     throw new ErrorReserva("BAD_REQUEST", "Elige cuántas personas sois (máximo 8).");
   }
 
+  // Antes de tocar nada se comprueban fechas e importe (contando como libres
+  // los días que este mismo teléfono tiene apartados): un intento con datos
+  // malos nunca cierra los pagos abiertos de nadie.
+  exigirPrecio(await cotizarEnServidor(d.primerDia, d.ultimoDia, telefono), d.importeVisto);
+
   // Si el mismo cliente vuelve atrás desde el pago y lo intenta de nuevo, sus
   // pagos abiertos anteriores se cierran para que no le bloqueen sus propios días.
-  await soltarPendientesDelTelefono(telefono);
+  await soltarPendientesDelTelefono(telefono, d.telefonoVerificado ? null : email);
 
   const { reserva, cot } = await enExclusiva(async () => {
     const db = await dbObligatoria();
     const cot = await cotizarEnServidor(d.primerDia, d.ultimoDia);
-    if (cot.tipo !== "precio") throw new ErrorReserva(cot.tipo === "no_disponible" ? "CONFLICT" : "BAD_REQUEST", cot.motivo);
-    if (Math.round(cot.importe * 100) !== Math.round(d.importeVisto * 100)) {
-      throw new ErrorReserva("CONFLICT", `El precio de esas fechas es ${cot.importe} €. Revisa el resumen antes de pagar.`);
-    }
+    exigirPrecio(cot, d.importeVisto);
 
     const codigo = randomBytes(16).toString("hex");
     const res = await db.insert(reservas).values({
@@ -323,8 +347,12 @@ async function soltarPendiente(r: Reserva, estado: "cancelada" | "expirada"): Pr
   return true;
 }
 
-/** Cierra los pagos abiertos de un teléfono y comprueba que no tenga demasiados. */
-async function soltarPendientesDelTelefono(telefono: string) {
+/**
+ * Cierra los pagos abiertos de un teléfono que son de la misma persona (mismo
+ * correo) y comprueba que no tenga demasiados. Con solo el teléfono, que
+ * cualquiera puede escribir, no se cierra el pago de nadie.
+ */
+async function soltarPendientesDelTelefono(telefono: string, email: string | null) {
   const db = await dbObligatoria();
   const abiertas = await db
     .select()
@@ -333,6 +361,10 @@ async function soltarPendientesDelTelefono(telefono: string) {
     .limit(10);
   let quedan = 0;
   for (const r of abiertas) {
+    if (email !== null && (r.email ?? "").trim().toLowerCase() !== email.trim().toLowerCase()) {
+      quedan++;
+      continue;
+    }
     const soltada = await soltarPendiente(r, "cancelada").catch(() => false);
     if (!soltada) quedan++;
   }
@@ -644,6 +676,64 @@ export async function cancelarReservaPendiente(codigo: string) {
   // Se cierra el pago en Stripe antes de soltar los días (por si vuelve a la
   // pestaña del pago); si ya había pagado en otra pestaña, se confirma.
   await soltarPendiente(r, "cancelada");
+}
+
+/* ── Reservas de un teléfono (para FlavIA, la IA de WhatsApp) ── */
+
+export type ReservaDelCliente = {
+  localizador: string;
+  estado: "pendiente" | "pagada" | "conflicto";
+  entrada: string;
+  salida: string;
+  personas: number | null;
+  importe: number;
+  /** Enlace de pago aún abierto (solo pendientes). */
+  urlPago: string | null;
+};
+
+/**
+ * Pagos en curso y reservas pagadas por venir de un teléfono. Los pendientes
+ * se miran en Stripe: si ya están pagados se confirman aquí mismo.
+ */
+export async function reservasDelTelefono(telefono: string): Promise<ReservaDelCliente[]> {
+  const db = await getDb();
+  if (!db) return [];
+  const hoy = hoyEnMadrid().iso;
+  const filas = await db
+    .select()
+    .from(reservas)
+    .where(and(eq(reservas.telefono, telefono), inArray(reservas.estado, ["pendiente", "pagada", "conflicto"])))
+    .orderBy(desc(reservas.createdAt))
+    .limit(10);
+  const lista: ReservaDelCliente[] = [];
+  for (let r of filas) {
+    let urlPago: string | null = null;
+    if (r.estado === "pendiente" && r.stripeSessionId && stripeConfigurado()) {
+      try {
+        const sesion = await leerSesionCheckout(r.stripeSessionId);
+        if (sesion.payment_status === "paid") {
+          r = (await confirmarPagoDeSesion(sesion)) ?? r;
+        } else if (sesion.status === "open") {
+          urlPago = sesion.url;
+        }
+      } catch (err) {
+        console.error(`[Reservas] No se ha podido mirar el pago de la reserva ${r.id}:`, err);
+      }
+    }
+    if (r.estado === "pendiente" && !urlPago) continue; // pago cerrado: ya no cuenta
+    if (r.estado !== "pendiente" && r.estado !== "pagada" && r.estado !== "conflicto") continue;
+    if (r.salida < hoy) continue;
+    lista.push({
+      localizador: localizador(r),
+      estado: r.estado,
+      entrada: r.entrada,
+      salida: r.salida,
+      personas: r.personas ?? null,
+      importe: r.importeCent / 100,
+      urlPago,
+    });
+  }
+  return lista;
 }
 
 /* ── Panel ── */
