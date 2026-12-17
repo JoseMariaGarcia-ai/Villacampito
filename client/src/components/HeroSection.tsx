@@ -146,13 +146,13 @@ export default function HeroSection() {
               Reservar ahora
             </a>
             <a
-              href="https://wa.me/34640723374?text=Hola%2C%20me%20gustar%C3%ADa%20obtener%20informaci%C3%B3n%20sobre%20Villa%20Campito%20y%20disponibilidad.%20%C2%A1Gracias!"
+              href="https://wa.me/34640723374?text=Hola%2C%20me%20gustar%C3%ADa%20obtener%20informaci%C3%B3n%20sobre%20Villa%20Campito.%20%C2%A1Gracias!"
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center justify-center gap-2 px-6 py-3.5 bg-white/10 backdrop-blur border border-white/50 text-white font-heading font-semibold text-sm uppercase tracking-wide hover:bg-white/20 transition-colors duration-300"
             >
               <MessageCircle className="w-5 h-5" />
-              Consultar por WhatsApp
+              Dudas por WhatsApp
             </a>
           </div>
         </motion.div>

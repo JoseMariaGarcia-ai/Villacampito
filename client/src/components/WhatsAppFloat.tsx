@@ -10,7 +10,7 @@ import { motion, AnimatePresence } from "framer-motion";
 
 const WHATSAPP_NUMBER = "34640723374";
 const WHATSAPP_MESSAGE = encodeURIComponent(
-  "Hola, me gustaría obtener información sobre Villa Campito y disponibilidad. ¡Gracias!"
+  "Hola, me gustaría obtener información sobre Villa Campito. ¡Gracias!"
 );
 const WHATSAPP_URL = `https://wa.me/${WHATSAPP_NUMBER}?text=${WHATSAPP_MESSAGE}`;
 

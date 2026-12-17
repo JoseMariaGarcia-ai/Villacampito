@@ -13,6 +13,7 @@ import {
   etiquetaDia,
   diaSemana,
   sumarDias,
+  diasEntre,
   minimoDelDia,
   fechaLarga,
   miles,
@@ -48,7 +49,19 @@ function celdasMes(anio: number, mes: number): Array<string | null> {
  * agosto (si es lunes), el fin de semana de 2 días en temporada alta o el mínimo
  * que haya puesto el dueño a ese día.
  */
-function finPropuesto(dia: string, especiales: ReadonlySet<string>, ajustes: ReadonlyMap<string, AjusteDia>): string {
+function finPropuesto(
+  dia: string,
+  especiales: ReadonlySet<string>,
+  ajustes: ReadonlyMap<string, AjusteDia>,
+  ocupados: ReadonlySet<string> = new Set()
+): string {
+  const fin = finMinimo(dia, especiales, ajustes);
+  // Nunca se propone una estancia que pise un día reservado.
+  for (let d = dia; d <= fin; d = sumarDias(d, 1)) if (ocupados.has(d)) return dia;
+  return fin;
+}
+
+function finMinimo(dia: string, especiales: ReadonlySet<string>, ajustes: ReadonlyMap<string, AjusteDia>): string {
   const minimo = minimoDelDia(dia, especiales, ajustes);
   if (minimo <= 1) return dia;
   // La semana de agosto solo si se empieza en lunes; el fin de semana solo desde viernes o sábado.
@@ -111,6 +124,17 @@ export default function CalendarioReservas() {
   }
 
   const celdas = celdasMes(anio, mes);
+  const ctxCot = { ocupados, especiales, primerDiaReservable: primerDia, ajustes };
+  /** Un día libre sirve si alguna estancia con él como entrada o como último día es válida. */
+  const sirve = (dia: string): boolean => {
+    if (cotizar(dia, finPropuesto(dia, especiales, ajustes, ocupados), ctxCot).tipo !== "no_disponible") return true;
+    for (let k = 1; k <= 6; k++) {
+      const desde = sumarDias(dia, -k);
+      if (desde < primerDia || ocupados.has(desde)) break;
+      if (cotizar(desde, dia, ctxCot).tipo === "precio") return true;
+    }
+    return false;
+  };
   const anterior = () => (mes === 1 ? (setMes(12), setAnio(anio - 1)) : setMes(mes - 1));
   const siguiente = () => (mes === 12 ? (setMes(1), setAnio(anio + 1)) : setMes(mes + 1));
   const mesPrimerDia = primerDia.slice(0, 7);
@@ -122,9 +146,10 @@ export default function CalendarioReservas() {
       setCompleto(true);
       return;
     }
-    if (!inicio || completo || dia < inicio) {
+    const cruzaReservado = !!inicio && dia > inicio && diasEntre(inicio, dia).some((d) => ocupados.has(d));
+    if (!inicio || completo || dia < inicio || cruzaReservado) {
       setInicio(dia);
-      setFin(finPropuesto(dia, especiales, ajustes));
+      setFin(finPropuesto(dia, especiales, ajustes, ocupados));
       setCompleto(false);
       return;
     }
@@ -176,17 +201,21 @@ export default function CalendarioReservas() {
           const seleccionado = !!inicio && !!fin && dia >= inicio && dia <= fin;
           const extremo = dia === inicio || dia === fin;
           const et = etiquetaDia(dia, especiales, ajustes);
-          const texto =
-            pasado || ocupado
-              ? ""
-              : et.tipo === "precio"
+          const libreSinUso = !pasado && !ocupado && !sirve(dia);
+          const texto = pasado
+            ? ""
+            : ocupado
+            ? "reservado"
+            : libreSinUso
+            ? "no disp."
+            : et.tipo === "precio"
               ? `${miles(et.importe)}€${et.minimo ? ` ·${et.minimo}d` : ""}`
               : et.tipo === "minimo2"
               ? `mín ${et.minimo ?? 2}`
               : et.tipo === "semana"
               ? "semana"
               : "consulta";
-          const desactivado = pasado || ocupado;
+          const desactivado = pasado || ocupado || libreSinUso;
           return (
             <button
               key={dia}
@@ -194,24 +223,34 @@ export default function CalendarioReservas() {
               disabled={desactivado}
               onClick={() => tocarDia(dia)}
               aria-pressed={seleccionado}
-              aria-label={`${fechaLarga(dia)}${ocupado ? ", ocupado" : texto ? `, ${texto}` : ""}`}
-              className={`flex flex-col items-center justify-center rounded py-1.5 min-h-[46px] sm:min-h-[52px] transition-colors ${
+              aria-label={`${fechaLarga(dia)}${ocupado ? ", reservado" : texto ? `, ${texto}` : ""}`}
+              className={`flex flex-col items-center justify-center rounded py-1.5 min-h-[46px] sm:min-h-[52px] border transition-colors ${
                 ocupado
-                  ? "bg-red-500/10 text-red-500 line-through cursor-not-allowed"
+                  ? "bg-red-100 border-red-200 text-red-700 cursor-not-allowed"
                   : pasado
-                  ? "text-[oklch(0.75_0.01_250)] cursor-not-allowed"
+                  ? "border-transparent text-[oklch(0.78_0.01_250)] cursor-not-allowed"
+                  : libreSinUso
+                  ? "bg-gray-100 border-gray-200 text-gray-400 cursor-not-allowed"
                   : extremo
-                  ? "bg-[oklch(0.28_0.07_245)] text-white"
+                  ? "bg-[oklch(0.28_0.07_245)] border-[oklch(0.28_0.07_245)] text-white"
                   : seleccionado
-                  ? "bg-[oklch(0.28_0.07_245)]/15 text-[oklch(0.28_0.07_245)]"
-                  : "text-[oklch(0.28_0.07_245)] hover:bg-[oklch(0.97_0.005_80)]"
+                  ? "bg-[oklch(0.28_0.07_245)]/15 border-[oklch(0.28_0.07_245)]/30 text-[oklch(0.28_0.07_245)]"
+                  : "bg-green-50 border-green-200 text-green-900 hover:bg-green-100"
               }`}
             >
               <span className="text-sm font-semibold leading-none">{numero}</span>
               {texto && (
                 <span
                   className={`mt-1 text-[9px] sm:text-[10px] leading-none ${
-                    extremo ? "text-white/85" : et.tipo === "consultar" ? "text-[oklch(0.6_0.12_60)]" : "text-[oklch(0.5_0.01_250)]"
+                    extremo
+                      ? "text-white/85"
+                      : ocupado
+                      ? "text-red-600 font-semibold text-[8px] sm:text-[10px]"
+                      : libreSinUso
+                      ? "text-gray-400"
+                      : et.tipo === "consultar"
+                      ? "text-[oklch(0.6_0.12_60)]"
+                      : "text-green-700 font-medium"
                   }`}
                 >
                   {texto}
@@ -223,13 +262,17 @@ export default function CalendarioReservas() {
       </div>
 
       {/* Leyenda */}
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 mt-4 pt-3 border-t border-[oklch(0.9_0.005_250)] text-[11px] text-[oklch(0.5_0.01_250)]">
-        <span>Precio por día</span>
-        <span>· mín 2: fin de semana de 2 días</span>
-        {Array.from(ajustes.values()).some((a) => (a.minimo ?? 0) > 1) && <span>· «·3d»: mínimo 3 días</span>}
-        <span>· semana: de lunes a lunes</span>
-        <span>· consulta: precio especial</span>
-        <span className="text-red-500 line-through">ocupado</span>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 mt-4 pt-3 border-t border-[oklch(0.9_0.005_250)] text-[11px] text-[oklch(0.45_0.01_250)]">
+        <span className="flex items-center gap-1.5">
+          <span className="w-3.5 h-3.5 rounded-sm bg-green-50 border border-green-300" /> Libre (precio por día)
+        </span>
+        <span className="flex items-center gap-1.5">
+          <span className="w-3.5 h-3.5 rounded-sm bg-red-100 border border-red-300" /> Reservado
+        </span>
+        <span>mín 2: fin de semana de 2 días</span>
+        {Array.from(ajustes.values()).some((a) => (a.minimo ?? 0) > 1) && <span>«·3d»: mínimo 3 días</span>}
+        <span>semana: de lunes a lunes</span>
+        <span>consulta: precio especial</span>
       </div>
 
       {/* Resumen */}
@@ -237,7 +280,7 @@ export default function CalendarioReservas() {
         {!inicio ? (
           <p className="flex items-start gap-2 text-sm text-[oklch(0.4_0.01_250)] bg-[oklch(0.97_0.005_80)] p-3">
             <Info className="w-4 h-4 mt-0.5 shrink-0 text-[oklch(0.72_0.15_60)]" />
-            Toca el día de entrada y después el último día de tu estancia.
+            Elige en el calendario tus días: toca el día de entrada y después el último día de tu estancia.
           </p>
         ) : (
           <ResumenSeleccion
