@@ -14,7 +14,7 @@ import { randomBytes } from "crypto";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { getDb, createClientIfNotExists } from "./db";
 import { reservas, reservaDias, fechasEspeciales, diaAjustes, occupiedDates, type Reserva } from "../drizzle/schema";
-import { cotizar, diasEntre, sumarDias, fechaCorta, esFechaValida, FECHAS_ESPECIALES_INICIALES, type AjusteDia, type Cotizacion } from "../shared/tarifas";
+import { cotizar, diasEntre, sumarDias, fechaCorta, esFechaValida, FECHAS_ESPECIALES_INICIALES, type AjusteDia, type Cotizacion, type ContextoCotizacion } from "../shared/tarifas";
 import { hoyEnMadrid, normalizarTelefono } from "./whatsappUtil";
 import { stripeConfigurado, crearSesionCheckout, leerSesionCheckout, caducarSesionCheckout, type SesionCheckout } from "./stripe";
 import { avisarReservaPagada, enviarCorreoAviso, lineasAviso, confirmarAlCliente, localizador } from "./avisosReserva";
@@ -163,14 +163,19 @@ export async function disponibilidad() {
   };
 }
 
-export async function cotizarEnServidor(primero: string, ultimo: string): Promise<Cotizacion> {
+/** Días ocupados, fechas especiales y ajustes del panel, para cotizar o pintar el calendario. */
+export async function contextoCalendario(): Promise<ContextoCotizacion & { ajustes: Map<string, AjusteDia> }> {
   const [ocupados, especiales, ajustes] = await Promise.all([diasNoDisponibles(), listarFechasEspeciales(), listarAjustes()]);
-  return cotizar(primero, ultimo, {
+  return {
     ocupados,
     especiales: new Set(especiales.map((e) => e.fecha)),
     ajustes: mapaAjustes(ajustes),
     primerDiaReservable: primerDiaReservable(),
-  });
+  };
+}
+
+export async function cotizarEnServidor(primero: string, ultimo: string): Promise<Cotizacion> {
+  return cotizar(primero, ultimo, await contextoCalendario());
 }
 
 /* ── Crear la reserva e ir a pagar ── */

@@ -1,0 +1,123 @@
+import { describe, expect, it } from "vitest";
+import {
+  rangoEstancia,
+  consultarFechas,
+  textoCalendario,
+  condicionesAceptadasEnHistorial,
+  datosCrearReserva,
+  conPresentacion,
+  sinSaludoInicial,
+  INSTRUCCIONES_AGENTE,
+  PRESENTACION,
+} from "./agenteReservas";
+import { corregirPrompt } from "./promptAgente";
+import { cotizar } from "../shared/tarifas";
+
+const ctx = (extra: Record<string, unknown> = {}) => ({
+  ocupados: new Set<string>(),
+  especiales: new Set<string>(),
+  primerDiaReservable: "2026-01-01",
+  ...extra,
+});
+
+describe("FlavIA: fechas de la estancia", () => {
+  it("la salida es el día siguiente a la última noche", () => {
+    expect(rangoEstancia("2026-02-03", "2026-02-05")).toEqual({ primero: "2026-02-03", ultimo: "2026-02-04" });
+  });
+  it("salida igual o anterior a la entrada es un error", () => {
+    expect(rangoEstancia("2026-02-03", "2026-02-03")).toHaveProperty("error");
+    expect(rangoEstancia("2026-02-03", "2026-02-01")).toHaveProperty("error");
+    expect(rangoEstancia("3/2/2026", "2026-02-05")).toHaveProperty("error");
+  });
+});
+
+describe("FlavIA: consultar_fechas da lo mismo que la web", () => {
+  it("un día entre semana en temporada baja", () => {
+    const t = consultarFechas({ dia_entrada: "2026-02-03", dia_salida: "2026-02-04" }, ctx());
+    expect(t).toContain("SE PUEDE RESERVAR");
+    expect(t).toContain("250 €");
+    expect(t).toContain("a las 14:00");
+    expect(t).toContain("a las 10:00");
+  });
+  it("coincide con cotizar en varios casos", () => {
+    for (const [e, s] of [["2026-02-03", "2026-02-06"], ["2026-07-10", "2026-07-12"], ["2026-08-03", "2026-08-10"]]) {
+      const c = cotizar(e, (() => { const d = new Date(s + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() - 1); return d.toISOString().slice(0, 10); })(), ctx());
+      const t = consultarFechas({ dia_entrada: e, dia_salida: s }, ctx());
+      if (c.tipo === "precio") expect(t).toContain("SE PUEDE RESERVAR");
+      else expect(t).not.toContain("SE PUEDE RESERVAR");
+    }
+  });
+  it("un día ocupado lo dice", () => {
+    const t = consultarFechas({ dia_entrada: "2026-02-03", dia_salida: "2026-02-05" }, ctx({ ocupados: new Set(["2026-02-04"]) }));
+    expect(t).toContain("NO SE PUEDE RESERVAR");
+    expect(t).toContain("Días ocupados");
+  });
+  it("agosto suelto no se puede y da la regla", () => {
+    const t = consultarFechas({ dia_entrada: "2026-08-05", dia_salida: "2026-08-06" }, ctx());
+    expect(t).not.toContain("SE PUEDE RESERVAR.");
+  });
+});
+
+describe("FlavIA: ver_calendario", () => {
+  it("marca ocupados y libres", () => {
+    const t = textoCalendario("2026-02-02", "2026-02-04", ctx({ ocupados: new Set(["2026-02-03"]) }));
+    expect(t).toMatch(/martes 3 de febrero de 2026: OCUPADO/);
+    expect(t).toMatch(/lunes 2 de febrero de 2026: libre/);
+  });
+  it("no enseña días anteriores al primer día reservable", () => {
+    const t = textoCalendario("2026-01-01", "2026-01-03", ctx({ primerDiaReservable: "2026-01-03" }));
+    expect(t).not.toContain("1 de enero");
+    expect(t).toContain("3 de enero");
+  });
+  it("recorta a 45 días", () => {
+    const t = textoCalendario("2026-02-01", "2026-06-01", ctx());
+    expect(t.split("\n").filter((l) => l.startsWith("- ")).length).toBe(45);
+  });
+});
+
+describe("FlavIA: freno de crear_reserva", () => {
+  it("exige el resumen con condiciones y una respuesta del cliente después", () => {
+    expect(condicionesAceptadasEnHistorial([{ role: "user", content: "quiero reservar" }])).toBe(false);
+    const resumen = { role: "assistant" as const, content: "Resumen... La reserva es firme y sin devolución. Normas: https://villacampito.com/#normas ¿Lo confirmas?" };
+    expect(condicionesAceptadasEnHistorial([{ role: "user", content: "hola" }, resumen])).toBe(false);
+    expect(condicionesAceptadasEnHistorial([{ role: "user", content: "hola" }, resumen, { role: "user", content: "Sí" }])).toBe(true);
+  });
+  it("valida los datos y usa el teléfono de la conversación", () => {
+    const base = { dia_entrada: "2026-02-03", dia_salida: "2026-02-05", nombre: "Ana López", correo: "ana@ejemplo.com", personas: 4, importe: 400 };
+    expect(datosCrearReserva(base, "34600111222")).toMatchObject({ primerDia: "2026-02-03", ultimoDia: "2026-02-04", telefono: "34600111222", importeVisto: 400 });
+    expect(datosCrearReserva({ ...base, personas: 9 }, "34600111222")).toHaveProperty("error");
+    expect(datosCrearReserva({ ...base, correo: "ana" }, "34600111222")).toHaveProperty("error");
+    expect(datosCrearReserva(base, null)).toHaveProperty("error");
+    expect(datosCrearReserva({ ...base, telefono: "600 111 222" }, null)).toMatchObject({ telefono: expect.stringContaining("600111222") });
+  });
+});
+
+describe("FlavIA: presentación como asistente virtual", () => {
+  it("se presenta y quita el saludo del modelo", () => {
+    expect(conPresentacion("¡Hola, Ana! 😊 Claro, te cuento.")).toBe(`${PRESENTACION} Claro, te cuento.`);
+    expect(conPresentacion("Buenas tardes. El precio es 250 €.")).toBe(`${PRESENTACION} El precio es 250 €.`);
+    expect(conPresentacion("El precio es 250 €.")).toBe(`${PRESENTACION} El precio es 250 €.`);
+  });
+  it("no quita palabras que solo empiezan como un saludo", () => {
+    expect(sinSaludoInicial("Holanda no, El Puerto.")).toBe("Holanda no, El Puerto.");
+  });
+  it("no repite la presentación si ya la dice", () => {
+    expect(conPresentacion("Soy FlavIA, dime.")).toBe("Soy FlavIA, dime.");
+  });
+  it("las instrucciones dicen que es asistente virtual y dan la web", () => {
+    expect(INSTRUCCIONES_AGENTE).toContain("asistente virtual");
+    expect(INSTRUCCIONES_AGENTE).toContain("https://villacampito.com/#reservar");
+    expect(PRESENTACION).toContain("asistente virtual de Villa Campito");
+  });
+});
+
+describe("FlavIA: prompt guardado puesto al día", () => {
+  it("cambia los párrafos antiguos que impedían reservar", () => {
+    const viejo = `Eres el asistente virtual de Villa Campito, una villa.\nCuando un cliente quiera reservar: pídele fechas y número de personas, indícale la tarifa correspondiente según la base de conocimientos si puedes, y luego dile textualmente algo como "Le paso tu solicitud a mi compañero y te escribe lo antes posible para confirmar la reserva". No confirmes ni bloquees reservas tú mismo.`;
+    const { texto, aplicados } = corregirPrompt(viejo);
+    expect(aplicados).toBe(2);
+    expect(texto).toContain("FlavIA");
+    expect(texto).not.toContain("No confirmes ni bloquees");
+    expect(corregirPrompt(texto).aplicados).toBe(0);
+  });
+});

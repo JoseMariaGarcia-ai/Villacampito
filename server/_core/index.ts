@@ -398,6 +398,9 @@ runMigrations()
     await corregirTarifasConocimiento().catch((err) =>
       console.error("[Conocimiento] No se han podido corregir las tarifas:", err)
     );
+    // Prompt de la IA puesto al día con las herramientas de reserva (FlavIA).
+    const { corregirPromptGuardado } = await import("../whatsapp.db");
+    await corregirPromptGuardado().catch((err) => console.error("[Prompt] No se ha podido poner al día:", err));
   })
   .then(() => startServer())
   .catch((err) => {

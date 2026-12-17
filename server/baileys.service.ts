@@ -30,7 +30,8 @@ import {
   esMensajeHumanoDesdeMovil,
   textoDelMensaje,
 } from "./pausaHumana";
-import { generateReply } from "./claude.service";
+import { generateReply, type RespuestaIA } from "./claude.service";
+import { cancelarReservaPendiente } from "./reservas";
 import { createClientIfNotExists, getDb } from "./db";
 
 const AUTH_KEY_PREFIX = "baileys-auth-";
@@ -790,29 +791,44 @@ async function responderConIA(jid: string, conversationId: number, mensajeId: nu
   await esperar(ESPERA_AGRUPAR_MS);
   if (!(await puedeContestar(jid, conversationId, mensajeId))) return;
 
-  let reply: string;
+  let respuesta: RespuestaIA;
   try {
-    reply = await generateReply(conversationId, body);
+    respuesta = await generateReply(conversationId, body);
   } catch (err) {
     console.error(`[Baileys] Claude ha fallado en ${jid}, se reintenta en ${REINTENTO_CLAUDE_MS / 1000} s:`, err);
     await esperar(REINTENTO_CLAUDE_MS);
     if (!(await puedeContestar(jid, conversationId, mensajeId))) return;
-    reply = await generateReply(conversationId, body);
+    respuesta = await generateReply(conversationId, body);
   }
+  const reply = respuesta.texto;
+  const reserva = respuesta.reserva;
+  /** Si el mensaje con el enlace de pago no sale, los días apartados se sueltan. */
+  const soltarReserva = async () => {
+    if (reserva) await cancelarReservaPendiente(reserva.codigo).catch(() => undefined);
+  };
 
   // Mientras Claude pensaba pudo contestar una persona o escribir otra vez el cliente.
-  if (!(await puedeContestar(jid, conversationId, mensajeId))) {
+  // Con una reserva preparada el enlace se manda igual si el cliente ha seguido
+  // escribiendo (lo ve el turno siguiente), pero no si ha intervenido una persona.
+  if (!(await puedeContestar(jid, conversationId, reserva ? null : mensajeId))) {
     console.log(`[Baileys] Respuesta de la IA descartada en ${jid}: la conversación ha seguido`);
+    await soltarReserva();
     return;
   }
   // Se envía con la conexión ACTUAL (puede haberse reconectado mientras tanto).
   const s = sock;
   if (!s || connectionStatus !== "open") {
     console.warn(`[Baileys] Respuesta de la IA sin enviar en ${jid}: WhatsApp no está conectado`);
+    await soltarReserva();
     return;
   }
   const messageId = nuevoIdPropio();
-  await s.sendMessage(jid, { text: reply }, { messageId });
+  try {
+    await s.sendMessage(jid, { text: reply }, { messageId });
+  } catch (err) {
+    await soltarReserva();
+    throw err;
+  }
   await saveMessage(conversationId, "outbound_ai", reply, messageId);
   await updateConversationPreview(conversationId, reply, false);
 }
