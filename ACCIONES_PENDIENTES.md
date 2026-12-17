@@ -18,15 +18,29 @@ WhatsApp con el mensaje ya escrito (sin cobro).
 - (Opcional) Si prefieres que te lo configure yo, dame acceso a la cuenta de Stripe como
   desarrollador (Stripe → Ajustes → Equipo → invitar).
 
-## 2. Resend (correos: aviso para ti y vale para el cliente) — IMPRESCINDIBLE para el correo
-- [ ] Crear cuenta en resend.com y darme la clave de API (`re_…`) → Railway `RESEND_API_KEY`.
-- [ ] Resend → Domains → añadir `villacampito.com` y poner en el DNS del dominio los registros
-      que te indique (si no, los correos no salen desde @villacampito.com). Si me das acceso al
-      DNS del dominio, lo hago yo.
-- [ ] Decirme a qué correo quieres que te lleguen los avisos (lo pongo en Railway como
-      `AVISO_EMAIL`; no se guarda en el código, que es público).
-- (Opcional) `RESEND_FROM` si quieres otro remitente; por defecto
-  «Villa Campito <reservas@villacampito.com>».
+## 2. Correo: Resend para enviar y Cloudflare para recibir — IMPRESCINDIBLE para el correo
+Los correos de reserva (el aviso para ti y el vale para el cliente) salen desde
+**info@villacampito.com**. El aviso para ti llega a tu correo de iCloud (ya está puesto en
+Railway como `AVISO_EMAIL`). Si un cliente contesta, la respuesta va a info@villacampito.com y
+Cloudflare te la reenvía a tu correo.
+
+**a) Resend (enviar)**
+- [ ] Crear cuenta en resend.com.
+- [ ] Resend → Domains → «Add domain» → `villacampito.com` (región Europa, eu-west-1).
+- [ ] Copiar en Cloudflare → villacampito.com → DNS los registros que te dé Resend (el DKIM
+      `resend._domainkey`, y el MX y el TXT de `send`). Todos en «Solo DNS» (nube gris).
+      No tocan el correo que entra en info@, que va por los MX del dominio raíz.
+- [ ] En Resend pulsar «Verify DNS Records» y esperar a que salga «Verified».
+- [ ] Resend → API Keys → crear una clave con permiso «Sending access» y dármela (la pongo en
+      Railway como `RESEND_API_KEY`; no la pegues en el chat, te la pido con un formulario seguro).
+
+**b) Cloudflare Email Routing (recibir en info@ y reenviar a tu correo)**
+- [ ] Cloudflare → villacampito.com → Email → Email Routing → «Get started» / «Enable».
+      Cloudflare añade solo sus registros MX y SPF del dominio raíz: aceptar.
+- [ ] «Destination addresses» → añadir tu correo de iCloud y pulsar el enlace de verificación
+      que te llega.
+- [ ] «Routing rules» → «Create address»: `info` → acción «Send to an email» → tu correo de iCloud.
+- [ ] Prueba: manda un correo a info@villacampito.com desde otra cuenta y mira que te llega.
 
 ## 3. WhatsApp
 - El aviso de cada reserva te llega al 629 54 10 73 (variable `AVISO_WHATSAPP` para cambiarlo)

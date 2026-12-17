@@ -3,7 +3,9 @@
 // Variables:
 //   RESEND_API_KEY      clave de Resend (sin ella no se manda correo)
 //   AVISO_EMAIL         correo del dueño que recibe los avisos
-//   RESEND_FROM         remitente, p. ej. "Villa Campito <reservas@villacampito.com>"
+//   RESEND_FROM         remitente (por defecto "Villa Campito <info@villacampito.com>")
+//   RESEND_REPLY_TO     a dónde van las respuestas (por defecto info@villacampito.com,
+//                       que Cloudflare Email Routing reenvía al correo del dueño)
 //                       (el dominio tiene que estar verificado en Resend)
 //   AVISO_WHATSAPP      teléfono del dueño para el WhatsApp (por defecto 34629541073)
 
@@ -54,9 +56,9 @@ async function enviarCorreo(c: Correo): Promise<boolean> {
       method: "POST",
       headers: { Authorization: `Bearer ${clave}`, "Content-Type": "application/json" },
       body: JSON.stringify({
-        from: process.env.RESEND_FROM?.trim() || "Villa Campito <reservas@villacampito.com>",
+        from: process.env.RESEND_FROM?.trim() || "Villa Campito <info@villacampito.com>",
         to: c.para,
-        reply_to: process.env.AVISO_EMAIL?.trim() || undefined,
+        reply_to: process.env.RESEND_REPLY_TO?.trim() || "info@villacampito.com",
         subject: c.asunto,
         text: c.texto,
         html: c.html,
