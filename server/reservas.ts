@@ -13,7 +13,7 @@
 import { randomBytes } from "crypto";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { getDb, createClientIfNotExists } from "./db";
-import { reservas, reservaDias, fechasEspeciales, diaAjustes, occupiedDates, type Reserva } from "../drizzle/schema";
+import { reservas, reservaDias, fechasEspeciales, diaAjustes, occupiedDates, calendarioExterno, type Reserva } from "../drizzle/schema";
 import { cotizar, diasEntre, sumarDias, fechaCorta, esFechaValida, FECHAS_ESPECIALES_INICIALES, type AjusteDia, type Cotizacion, type ContextoCotizacion } from "../shared/tarifas";
 import { hoyEnMadrid, normalizarTelefono } from "./whatsappUtil";
 import { stripeConfigurado, crearSesionCheckout, leerSesionCheckout, caducarSesionCheckout, type SesionCheckout } from "./stripe";
@@ -145,8 +145,10 @@ function mapaAjustes(lista: AjusteGuardado[]): Map<string, AjusteDia> {
 export async function diasNoDisponibles(telefonoPropio?: string | null): Promise<Set<string>> {
   const db = await getDb();
   if (!db) return new Set();
-  const [manual, reservados] = await Promise.all([
+  const [manual, externos, reservados] = await Promise.all([
     db.select({ fecha: occupiedDates.date }).from(occupiedDates),
+    // Noches ocupadas en Booking (sincronización por iCal).
+    db.select({ fecha: calendarioExterno.fecha }).from(calendarioExterno),
     db
       .select({ fecha: reservaDias.fecha, telefono: reservas.telefono, estado: reservas.estado })
       .from(reservaDias)
@@ -155,7 +157,11 @@ export async function diasNoDisponibles(telefonoPropio?: string | null): Promise
   ]);
   const propios = (r: { telefono: string | null; estado: string | null }) =>
     !!telefonoPropio && r.estado === "pendiente" && r.telefono === telefonoPropio;
-  return new Set([...manual.map((r) => r.fecha), ...reservados.filter((r) => !propios(r)).map((r) => r.fecha)]);
+  return new Set([
+    ...manual.map((r) => r.fecha),
+    ...externos.map((r) => r.fecha),
+    ...reservados.filter((r) => !propios(r)).map((r) => r.fecha),
+  ]);
 }
 
 export async function disponibilidad() {

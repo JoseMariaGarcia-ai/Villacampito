@@ -15,7 +15,6 @@ import {
   iaContestoHacePoco,
   setConversationPhoneSiFalta,
 } from "./whatsapp.db";
-import { getAllOccupiedDates } from "./db";
 import { fechasOcupadasFuturas, hoyEnMadrid, prepararHistorialClaude, type MensajeClaude } from "./whatsappUtil";
 import {
   HERRAMIENTAS,
@@ -31,7 +30,7 @@ import {
   quitarEnlacesDePago,
   type Entrada,
 } from "./agenteReservas";
-import { contextoCalendario, cotizarEnServidor, crearReservaYPago, cancelarReservaPendiente, reservasDelTelefono, ErrorReserva, type ReservaDelCliente } from "./reservas";
+import { contextoCalendario, cotizarEnServidor, diasNoDisponibles, crearReservaYPago, cancelarReservaPendiente, reservasDelTelefono, ErrorReserva, type ReservaDelCliente } from "./reservas";
 import { stripeConfigurado } from "./stripe";
 import { sumarDias } from "../shared/tarifas";
 import { avisarSolicitudReservaWhatsapp } from "./avisosReserva";
@@ -65,7 +64,7 @@ export type RespuestaIA = { texto: string; reserva: ReservaDelTurno | null };
 async function buildAvailabilitySection(): Promise<string> {
   const hoy = hoyEnMadrid();
   const cabecera = `## Fecha de hoy\nHoy es ${hoy.texto} (${hoy.iso}), hora de España.`;
-  const dates = fechasOcupadasFuturas(await getAllOccupiedDates(), hoy.iso);
+  const dates = fechasOcupadasFuturas(Array.from(await diasNoDisponibles()), hoy.iso);
   const nota = "Para el precio y la disponibilidad de unas fechas usa siempre las herramientas (cuentan también los días apartados por pagos en curso).";
   if (!dates.length) {
     return `\n\n${cabecera}\n\n## Disponibilidad\nNo hay fechas bloqueadas a mano. ${nota}`;
