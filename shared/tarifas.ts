@@ -10,6 +10,9 @@
 export const HORA_ENTRADA = "14:00";
 export const HORA_SALIDA = "10:00";
 
+/** Descuento de los días entre semana (lunes a jueves) cuando la estancia tiene 2 o más. */
+export const DESCUENTO_ENTRE_SEMANA = 0.2;
+
 /** Precios de una temporada, en euros. null = no se vende así (consultar). */
 export type PreciosTemporada = {
   /** Lunes a jueves, un solo día. */
@@ -286,6 +289,7 @@ export function cotizar(primero: string, ultimo: string, ctx: ContextoCotizacion
     dias.slice(desde, desde + cuantos).every((d) => precioAMano(d) == null);
   let total = 0;
   let packs = 0;
+  let entreSemana = 0; // días de lunes a jueves cobrados a precio de tabla
   for (let i = 0; i < n; ) {
     const d = dias[i];
     const dsi = diaSemana(d);
@@ -322,7 +326,14 @@ export function cotizar(primero: string, ultimo: string, ctx: ContextoCotizacion
       };
     }
     total += suelto;
+    if (dsi >= 1 && dsi <= 4) entreSemana++;
     i++;
+  }
+  // 2 o más días entre semana: 20 % de descuento en esos días (decisión del dueño, 17/12/2026).
+  let descuento = 0;
+  if (entreSemana >= 2 && p.entreSemana != null) {
+    descuento = Math.round(entreSemana * p.entreSemana * DESCUENTO_ENTRE_SEMANA);
+    total -= descuento;
   }
   // Nunca más que la semana (si no hay precios a mano por medio).
   if (p.semana != null && total > p.semana && conAjuste.length === 0) total = p.semana;
@@ -337,6 +348,7 @@ export function cotizar(primero: string, ultimo: string, ctx: ContextoCotizacion
   } else {
     concepto = `${n} días`;
   }
+  if (descuento > 0) concepto += ` (−${Math.round(DESCUENTO_ENTRE_SEMANA * 100)} % entre semana)`;
   return ok(total, concepto);
 }
 
@@ -356,7 +368,7 @@ export function filasTarifa(p: PreciosTemporada): FilaTarifa[] {
     ];
   }
   const filas: FilaTarifa[] = [];
-  if (p.entreSemana != null) filas.push({ type: "Día entre semana", price: precioTexto(p.entreSemana), note: "Más de 1 día: consultar" });
+  if (p.entreSemana != null) filas.push({ type: "Día entre semana", price: precioTexto(p.entreSemana), note: `2 o más días: −${Math.round(DESCUENTO_ENTRE_SEMANA * 100)} %` });
   if (p.viernes != null) filas.push({ type: "Viernes", price: precioTexto(p.viernes), note: "" });
   if (p.sabado != null) filas.push({ type: "Sábado", price: precioTexto(p.sabado), note: "" });
   if (p.domingo != null) filas.push({ type: "Domingo", price: precioTexto(p.domingo), note: "" });

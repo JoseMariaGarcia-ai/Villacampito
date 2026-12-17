@@ -287,25 +287,25 @@ Villa de alquiler vacacional situada en El Puerto de Santa María (Cádiz), en l
 ## Tarifas 2026 (en euros, por estancia salvo que se indique otra cosa)
 
 ### Enero — Febrero — Marzo / Octubre — Noviembre — Diciembre
-- Día entre semana: 250€ (más de 1 día: consultar)
+- Día entre semana: 250€ (2 o más días entre semana: 20% de descuento en esos días)
 - Viernes: 350€ | Sábado: 350€ | Domingo: 250€
 - Fin de semana 2 días: 550€ | 3 días: 650€
 - Semanas y quincenas: consultar
 
 ### Abril
-- Día entre semana: 250€ (más de 1 día: consultar)
+- Día entre semana: 250€ (2 o más días entre semana: 20% de descuento en esos días)
 - Viernes: 450€ | Sábado: 450€ | Domingo: 300€
 - Fin de semana 2 días: 650€ | 3 días: 750€
 - Semanas y quincenas: consultar
 
 ### 1 Mayo — 11 Junio
-- Día entre semana: 350€ (más de 1 día: consultar)
+- Día entre semana: 350€ (2 o más días entre semana: 20% de descuento en esos días)
 - Fin de semana 2 días: 1.050€ | 3 días: 1.250€
 - Semana (lunes a lunes): 2.050€
 - Quincenas: consultar
 
 ### 12 Junio — 3 Agosto
-- Día entre semana: 450€ (más de 1 día: consultar)
+- Día entre semana: 450€ (2 o más días entre semana: 20% de descuento en esos días)
 - Fin de semana 2 días: 1.550€ | 3 días: 1.850€
 - Semana (lunes a lunes): 3.050€
 - Quincenas: consultar
@@ -316,14 +316,14 @@ Villa de alquiler vacacional situada en El Puerto de Santa María (Cádiz), en l
 - Quincenas: consultar
 
 ### 1 — 15 Septiembre
-- Día entre semana: 350€ (más de 1 día: consultar)
+- Día entre semana: 350€ (2 o más días entre semana: 20% de descuento en esos días)
 - Fin de semana 2 días: 1.250€ | 3 días: 1.550€
 - Semana (lunes a lunes): 2.050€
 - Quincenas: consultar
 
 ### 16 — 30 Septiembre
 (El 15 de septiembre va con el tramo anterior: día entre semana 350€.)
-- Día entre semana: 250€ (más de 1 día: consultar)
+- Día entre semana: 250€ (2 o más días entre semana: 20% de descuento en esos días)
 - Fin de semana 2 días: 1.050€ | 3 días: 1.250€
 - Semana (lunes a lunes): 1.550€
 - Quincenas: consultar

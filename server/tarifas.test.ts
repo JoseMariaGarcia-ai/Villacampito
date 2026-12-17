@@ -57,10 +57,18 @@ describe("tarifas: precio de una estancia", () => {
   });
 
   it("varios días seguidos: cada día a su precio y el fin de semana con su pack", () => {
-    // martes y miércoles en baja: 250 + 250
-    expect(cotizar("2026-02-03", "2026-02-04", ctx())).toMatchObject({ tipo: "precio", importe: 500, concepto: "2 días" });
-    // jueves a domingo en verano: 450 + fin de semana de 3 días 1.850
+    // martes y miércoles en baja: (250 + 250) − 20 % = 400
+    expect(cotizar("2026-02-03", "2026-02-04", ctx())).toMatchObject({
+      tipo: "precio",
+      importe: 400,
+      concepto: "2 días (−20 % entre semana)",
+    });
+    // lunes a jueves en verano: 4 × 450 − 20 % = 1.440
+    expect(cotizar("2026-07-06", "2026-07-09", ctx())).toMatchObject({ tipo: "precio", importe: 1440 });
+    // jueves a domingo en verano: 450 (un solo día entre semana, sin descuento) + fin de semana de 3 días 1.850
     expect(cotizar("2026-07-02", "2026-07-05", ctx())).toMatchObject({ tipo: "precio", importe: 2300 });
+    // miércoles a sábado en baja: (250 + 250) − 20 % + fin de semana de 2 días 550 = 950
+    expect(cotizar("2026-02-04", "2026-02-07", ctx())).toMatchObject({ tipo: "precio", importe: 950 });
     // sábado y domingo en baja: pack de 2 días
     expect(cotizar("2026-02-07", "2026-02-08", ctx())).toMatchObject({ tipo: "precio", importe: 550 });
     // domingo y lunes en verano: el domingo no se alquila suelto
@@ -98,7 +106,7 @@ describe("tarifas: ajustes por día del panel", () => {
   it("precio a mano de un día", () => {
     const ajustes = aj({ "2026-02-03": { precio: 400 } });
     expect(cotizar("2026-02-03", "2026-02-03", ctx({ ajustes }))).toMatchObject({ tipo: "precio", importe: 400 });
-    // martes a mano + miércoles de la tabla
+    // martes a mano + miércoles de la tabla (un solo día de tabla: sin descuento)
     expect(cotizar("2026-02-03", "2026-02-04", ctx({ ajustes }))).toMatchObject({ tipo: "precio", importe: 650 });
     expect(etiquetaDia("2026-02-03", new Set(), ajustes)).toEqual({ tipo: "precio", importe: 400, minimo: undefined });
   });
@@ -112,7 +120,8 @@ describe("tarifas: ajustes por día del panel", () => {
   it("mínimo de días puesto a mano", () => {
     const ajustes = aj({ "2026-02-04": { minimo: 3 } });
     expect(cotizar("2026-02-04", "2026-02-05", ctx({ ajustes })).tipo).toBe("no_disponible");
-    expect(cotizar("2026-02-03", "2026-02-05", ctx({ ajustes }))).toMatchObject({ tipo: "precio", importe: 750 });
+    // martes a jueves: 3 × 250 − 20 % = 600
+    expect(cotizar("2026-02-03", "2026-02-05", ctx({ ajustes }))).toMatchObject({ tipo: "precio", importe: 600 });
   });
 
   it("sábado de verano que se alquila solo con su precio", () => {

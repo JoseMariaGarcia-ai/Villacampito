@@ -46,6 +46,11 @@ export const REEMPLAZOS_TARIFAS: Array<[string, string]> = [
   ],
 ];
 
+/** Reemplazos que se aplican en TODAS las apariciones (decisión del dueño, 17/12/2026). */
+export const REEMPLAZOS_GLOBALES: Array<[string, string]> = [
+  ["(más de 1 día: consultar)", "(2 o más días entre semana: 20% de descuento en esos días)"],
+];
+
 /** Aplica los reemplazos que estén tal cual. Devuelve el texto nuevo y cuántos se aplicaron. */
 export function corregirTarifas(texto: string): { texto: string; aplicados: number; pendientes: number } {
   let resultado = texto;
@@ -58,6 +63,12 @@ export function corregirTarifas(texto: string): { texto: string; aplicados: numb
       aplicados++;
     } else {
       pendientes++;
+    }
+  }
+  for (const [antes, despues] of REEMPLAZOS_GLOBALES) {
+    if (resultado.includes(antes)) {
+      resultado = resultado.split(antes).join(despues);
+      aplicados++;
     }
   }
   return { texto: resultado, aplicados, pendientes };
