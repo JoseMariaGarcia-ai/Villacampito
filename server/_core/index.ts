@@ -388,7 +388,7 @@ async function startServer() {
   app.get("/api/calendario/:clave.ics", async (req, res) => {
     try {
       const { calendarioParaBooking } = await import("../sincronizacionBooking");
-      const ics = /^[0-9a-f]{48}$/.test(req.params.clave) ? await calendarioParaBooking(req.params.clave) : null;
+      const ics = /^[0-9a-f]{48}$/.test(req.params.clave) ? await calendarioParaBooking(req.params.clave, String(req.headers["user-agent"] ?? "")) : null;
       if (!ics) {
         res.status(404).type("text/plain").send("No encontrado");
         return;

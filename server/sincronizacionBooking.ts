@@ -97,6 +97,19 @@ export async function estadoSincronizacion(): Promise<EstadoSincronizacion> {
   };
 }
 
+/**
+ * Antes de conectar Booking: olvida que Booking ya pidió el calendario de la web
+ * (p. ej. por una prueba), para que en la primera lectura se apunten las copias.
+ */
+export async function olvidarPeticionesDeBooking(): Promise<{ ok: boolean; error?: string }> {
+  const db = await getDb();
+  if (!db) return { ok: false, error: "La base de datos no está disponible" };
+  const fila = await filaSincronizacion();
+  if (fila?.copiasRevisadasAt) return { ok: false, error: "Los días copiados ya se revisaron al conectar Booking" };
+  await db.update(sincronizaciones).set({ exportPedidoAt: null }).where(eq(sincronizaciones.id, ID));
+  return { ok: true };
+}
+
 /** El dueño se queda como cierres propios los días que también tenía Booking. */
 export async function mantenerCopiasCerradas(): Promise<number> {
   const db = await getDb();
@@ -493,7 +506,7 @@ async function avisarSiLlevaHorasSinLeer() {
 }
 
 /** Calendario iCal de la web para Booking. null si la clave no es la buena. */
-export async function calendarioParaBooking(clave: string): Promise<string | null> {
+export async function calendarioParaBooking(clave: string, agente = ""): Promise<string | null> {
   const buena = await claveExport();
   if (!buena) return null;
   const a = Buffer.from(clave);
@@ -504,7 +517,8 @@ export async function calendarioParaBooking(clave: string): Promise<string | nul
   if (!db) return null;
   // Se apunta que Booking ya lee la web (desde entonces, Booking puede tener días
   // por habérselos mandado la web: ya no se toman como copias hechas a mano).
-  await db
+  // Las pruebas a mano desde la consola (curl, wget, python) no cuentan.
+  if (!/^(curl|wget|python|node-fetch|undici)/i.test(agente.trim())) await db
     .update(sincronizaciones)
     .set({ exportPedidoAt: sql`NOW()` as any })
     .where(eq(sincronizaciones.id, ID))

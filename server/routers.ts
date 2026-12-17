@@ -357,6 +357,14 @@ export const appRouter = router({
       return { ok: true, dias: r.dias ?? 0, aviso: r.aviso ?? null };
     }),
 
+    /** Soporte: antes de conectar Booking, olvidar que ya pidió el calendario de la web. */
+    olvidarPeticionesBooking: adminProcedure.mutation(async () => {
+      const { olvidarPeticionesDeBooking } = await import("./sincronizacionBooking");
+      const r = await olvidarPeticionesDeBooking();
+      if (!r.ok) throw new TRPCError({ code: "BAD_REQUEST", message: r.error ?? "No se ha podido" });
+      return { ok: true };
+    }),
+
     /** Panel: quedarse como cierres propios los días cerrados a mano que también tenía Booking. */
     mantenerCopiasBooking: adminProcedure.mutation(async () => {
       const { mantenerCopiasCerradas } = await import("./sincronizacionBooking");
