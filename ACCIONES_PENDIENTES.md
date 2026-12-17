@@ -109,7 +109,11 @@ Lo que hago yo:
   reservar.
 - 7 días de lunes a lunes = precio de semana; nunca se cobra más que la semana.
 - Agosto: solo semanas completas de lunes a lunes.
-- Más de 7 días, cambio de temporada, fechas especiales, hoy mismo o años sin tarifas:
+- Cambio de temporada: cada día con la tarifa de su temporada (packs, 20 % y tope de semana
+  igual que siempre; la parte de agosto, semanas completas de lunes a lunes).
+- Al elegir un día entre semana sale el aviso del 20 % con los precios de 2 y 3 días; al elegir
+  un día de fin de semana, los precios de 2 y 3 días de ese fin de semana. FlavIA ofrece lo mismo.
+- Más de 7 días (fuera de agosto), fechas especiales, hoy mismo o años sin tarifas:
   «consulta» por WhatsApp.
 - Desde el panel (Reservas → «Precio y mínimo de días por día») puedes pinchar uno o varios días
   y ponerles su propio precio o decir si se alquilan solos o con un mínimo de días. Si el día
