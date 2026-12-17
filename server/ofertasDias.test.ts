@@ -14,7 +14,7 @@ describe("oferta de más días", () => {
   it("un martes suelto ofrece 2 y 3 días entre semana con el 20 %", () => {
     const o = ofertaMasDias("2026-02-03", "2026-02-03", ctx())!;
     expect(o.tipo).toBe("entre_semana");
-    expect(o.texto).toMatch(/20 %/);
+    expect(o.texto).toMatch(/20\s%/);
     expect(o.opciones.map((x) => x.dias)).toEqual([2, 3]);
     const dos = cotizar("2026-02-03", "2026-02-04", ctx());
     expect(o.opciones[0].importe).toBe(dos.tipo === "precio" ? dos.importe : -1);
