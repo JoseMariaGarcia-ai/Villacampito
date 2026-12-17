@@ -197,47 +197,79 @@ export function textoCalendario(desdeCrudo: unknown, hastaCrudo: unknown, ctx: C
   return lineas.join("\n");
 }
 
-function sinPuntosDeMiles(t: string): string {
-  return t.replace(/(\d)\.(?=\d{3}(?!\d))/g, "$1");
+function sinSeparadoresDeMiles(t: string): string {
+  return t.replace(/(\d)[.\s\u00a0\u202f](?=\d{3}(?!\d))/g, "$1");
 }
 
 function contieneNumero(t: string, n: number): boolean {
-  const formas = Number.isInteger(n) ? [String(n)] : [n.toFixed(2).replace(".", ","), n.toFixed(2)];
-  return formas.some((f) => new RegExp(`(^|[^\\d,.])${f.replace(".", "\\.")}(,00)?([^\\d]|$)`).test(t));
+  const formas = Number.isInteger(n)
+    ? [n < 10 ? `0?${n}` : String(n)]
+    : [n.toFixed(2).replace(".", ","), n.toFixed(2).replace(".", "\\."), String(n).replace(".", ",")];
+  return formas.some((f) => new RegExp(`(^|[^\\d,.])${f}(,00)?([^\\d]|$)`).test(t));
+}
+
+const MESES_TEXTO = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
+
+/** ¿Aparece el mes de la fecha (por su nombre o como «/7», «/07», «-07-»)? */
+function contieneMes(t: string, fecha: string): boolean {
+  const m = Number(fecha.slice(5, 7));
+  return t.includes(MESES_TEXTO[m - 1]) || new RegExp(`[/-]0?${m}([^\\d]|$)`).test(t);
 }
 
 /**
  * Freno de crear_reserva: el ÚLTIMO mensaje de la asistente antes de la
  * respuesta del cliente tiene que ser el resumen de ESTA reserva (importe,
- * días de entrada y salida, sin devolución y normas) y no puede llevar ya un
- * enlace de pago. Así un «sí» solo vale para lo que el cliente ha visto.
+ * día y mes de entrada y de salida, sin devolución y normas) y no puede llevar
+ * ya un enlace de pago. Así un «sí» solo vale para lo que el cliente ha visto.
+ * Devuelve null si vale, o lo que le falta al resumen (para que la IA lo corrija).
  */
+export function faltaEnElResumen(
+  historial: Array<{ role: "user" | "assistant"; content: string }>,
+  d: { primerDia: string; ultimoDia: string; importe: number }
+): string | null {
+  let i = historial.length - 1;
+  while (i >= 0 && historial[i].role === "user") i--;
+  if (i === historial.length - 1) return "el cliente todavía no ha contestado a tu resumen";
+  if (i < 0) return "no has enviado el resumen";
+  const resumen = historial[i].content;
+  if (resumen.startsWith(PREFIJO_PROPIETARIO)) return "el último mensaje es del propietario, no tu resumen";
+  if (resumen.includes("checkout.stripe.com") || resumen.includes("💳 Enlace de pago (")) {
+    return "tu último mensaje ya llevaba un enlace de pago (para cambiar algo, manda un resumen nuevo)";
+  }
+  const t = sinSeparadoresDeMiles(resumen.toLowerCase())
+    .replace(/\b\d{1,2}(:|h)\d{2}\b/g, " ") // horas (14:00, 14h00)
+    .replace(/\b\d+\s*(personas|adultos|niños|huéspedes|pax)\b/g, " ");
+  const faltas: string[] = [];
+  if (!/devoluci|devuelv|reembols/.test(t)) faltas.push("que la reserva es firme y no hay devolución");
+  if (!t.includes("normas")) faltas.push(`el enlace a las normas (${URL_NORMAS})`);
+  if (!contieneNumero(t, d.importe)) faltas.push(`el importe exacto (${euros(d.importe)})`);
+  const salida = sumarDias(d.ultimoDia, 1);
+  if (!contieneNumero(t, Number(d.primerDia.slice(8))) || !contieneMes(t, d.primerDia)) faltas.push(`el día de entrada (${fechaLarga(d.primerDia)})`);
+  if (!contieneNumero(t, Number(salida.slice(8))) || !contieneMes(t, salida)) faltas.push(`el día de salida (${fechaLarga(salida)})`);
+  return faltas.length ? `a tu resumen le falta: ${faltas.join("; ")}` : null;
+}
+
 export function confirmoEsteResumen(
   historial: Array<{ role: "user" | "assistant"; content: string }>,
   d: { primerDia: string; ultimoDia: string; importe: number }
 ): boolean {
-  let i = historial.length - 1;
-  while (i >= 0 && historial[i].role === "user") i--;
-  if (i === historial.length - 1 || i < 0) return false; // el cliente no ha contestado o no hay resumen
-  const resumen = historial[i].content;
-  if (resumen.startsWith(PREFIJO_PROPIETARIO)) return false;
-  const t = sinPuntosDeMiles(resumen.toLowerCase());
-  if (!/devoluci|reembols/.test(t) || !t.includes("normas")) return false;
-  if (t.includes("enlace de pago") || t.includes("checkout.stripe.com")) return false;
-  if (!contieneNumero(t, d.importe)) return false;
-  const diaEntrada = Number(d.primerDia.slice(8));
-  const diaSalida = Number(sumarDias(d.ultimoDia, 1).slice(8));
-  return contieneNumero(t, diaEntrada) && contieneNumero(t, diaSalida);
+  return faltaEnElResumen(historial, d) === null;
 }
 
 /** Pagos en curso y reservas pagadas del cliente, para la parte del system que no va en caché. */
 export function seccionReservasCliente(
-  lista: Array<{ localizador: string; estado: "pendiente" | "pagada"; entrada: string; salida: string; personas: number | null; importe: number }>
+  lista: Array<{ localizador: string; estado: "pendiente" | "pagada" | "conflicto"; entrada: string; salida: string; personas: number | null; importe: number }>
 ): string {
   if (!lista.length) return "\n\n## Reservas de este cliente\nNo tiene pagos en curso ni reservas pagadas por venir.";
   const lineas = lista.map(
     (r) =>
-      `- ${r.localizador}: ${r.estado === "pagada" ? "PAGADA (reserva confirmada)" : "PAGO EN CURSO, aún sin pagar (el enlace sigue abierto)"} · entrada ${fechaLarga(r.entrada)} a las ${HORA_ENTRADA}, salida ${fechaLarga(r.salida)} a las ${HORA_SALIDA}${r.personas ? ` · ${r.personas} personas` : ""} · ${euros(r.importe)}`
+      `- ${r.localizador}: ${
+        r.estado === "pagada"
+          ? "PAGADA (reserva confirmada)"
+          : r.estado === "conflicto"
+            ? "PAGADA, pero con un problema de fechas: el propietario le escribirá para resolverlo"
+            : "PAGO EN CURSO, aún sin pagar (el enlace sigue abierto)"
+      } · entrada ${fechaLarga(r.entrada)} a las ${HORA_ENTRADA}, salida ${fechaLarga(r.salida)} a las ${HORA_SALIDA}${r.personas ? ` · ${r.personas} personas` : ""} · ${euros(r.importe)}`
   );
   return `\n\n## Reservas de este cliente\n${lineas.join("\n")}\nSus días con pago en curso salen libres para él en las herramientas. Si pide otra vez el enlace de pago, llama a crear_reserva con los mismos datos y se le reenvía el mismo enlace.`;
 }
@@ -288,14 +320,20 @@ export function quitarEnlacesDePago(t: string): string {
 }
 
 /** Texto que se añade al final del mensaje con el enlace de pago. */
-export function lineaEnlacePago(url: string, importe: number): string {
-  return `💳 Enlace de pago (${euros(importe)}, válido 30 minutos):\n${url}`;
+export function lineaEnlacePago(url: string, importe: number, nuevo = true): string {
+  return nuevo
+    ? `💳 Enlace de pago (${euros(importe)}, válido 30 minutos):\n${url}`
+    : `💳 Enlace de pago (${euros(importe)}, el mismo de antes: caduca a los 30 minutos de crearlo):\n${url}`;
 }
 
 /* ── Presentación de FlavIA (Reglamento de IA de la UE, art. 50) ── */
 
-const SALUDO = /^\s*¡?\s*(hola|buenas tardes|buenas noches|buenas|buenos días)(?![a-záéíóúñ])/i;
-const NOMBRE_TRAS_SALUDO = /^,?\s+[A-ZÁÉÍÓÚÑ][a-záéíóúñ]+(?![a-záéíóúñ])/;
+const SALUDO = /^\s*¡?\s*(hola de nuevo|hola otra vez|hola|buenas tardes|buenas noches|buenas|buenos días)(?![a-záéíóúñ])/i;
+/** Nombre (o nombre compuesto) tras el saludo, solo si detrás va un signo, un emoji o el final. */
+const NOMBRE_TRAS_SALUDO = new RegExp(
+  "^,?\\s+[A-ZÁÉÍÓÚÑ][a-záéíóúñ]+(\\s+[A-ZÁÉÍÓÚÑ][a-záéíóúñ]+)?(?=\\s*([!,.]|$|[\\u{1F300}-\\u{1FAFF}\\u{2600}-\\u{27BF}]))",
+  "u"
+);
 const FIN_SALUDO = new RegExp("^\\s*[!.,]?[\\s\\uFE0F\\u200D\\u{1F300}-\\u{1FAFF}\\u{2600}-\\u{27BF}]*", "u");
 const PRIMERA_LETRA = new RegExp("^([¿¡\"«]*)(\\p{L})", "u");
 /** Palabras con mayúscula tras «Hola,» que no son un nombre. */
@@ -313,7 +351,8 @@ export function sinSaludoInicial(t: string): string {
   if (!m) return t.trim();
   let resto = t.slice(m[0].length);
   const nombre = NOMBRE_TRAS_SALUDO.exec(resto);
-  if (nombre && !NO_SON_NOMBRE.has(nombre[0].replace(/[,\s]/g, "").toLowerCase())) resto = resto.slice(nombre[0].length);
+  const primera = nombre?.[0].replace(/^,?\s+/, "").split(/\s+/)[0].toLowerCase();
+  if (nombre && primera && !NO_SON_NOMBRE.has(primera)) resto = resto.slice(nombre[0].length);
   resto = resto.replace(FIN_SALUDO, "");
   return resto.trim();
 }

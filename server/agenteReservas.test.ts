@@ -4,6 +4,7 @@ import {
   consultarFechas,
   textoCalendario,
   confirmoEsteResumen,
+  faltaEnElResumen,
   seccionReservasCliente,
   quitarEnlacesDePago,
   PREFIJO_PROPIETARIO,
@@ -163,5 +164,40 @@ describe("FlavIA: reservas del cliente y enlaces", () => {
   });
   it("quita los enlaces de pago que escriba el modelo", () => {
     expect(quitarEnlacesDePago("Aquí tienes: https://checkout.stripe.com/c/pay/cs_123#abc\nGracias")).toBe("Aquí tienes:\nGracias");
+  });
+});
+
+describe("FlavIA: el freno acepta los resúmenes reales", () => {
+  const condiciones = "La reserva es firme y no hay devolución. Normas: https://villacampito.com/#normas";
+  const conSi = (texto: string) => [{ role: "assistant" as const, content: texto }, { role: "user" as const, content: "sí" }];
+  const julio = { primerDia: "2027-07-05", ultimoDia: "2027-07-07", importe: 1550 };
+  it("días con cero delante y fechas numéricas", () => {
+    expect(confirmoEsteResumen(conSi(`Entrada 05/07 a las 14:00, salida 08/07 a las 10:00, 1550€. ${condiciones}`), julio)).toBe(true);
+    expect(confirmoEsteResumen(conSi(`Del lunes 05 de julio al jueves 8 de julio: 1.550,00 €. ${condiciones}`), julio)).toBe(true);
+    expect(confirmoEsteResumen(conSi(`Entrada 2027-07-05, salida 2027-07-08, 1 550 €. ${condiciones}`), julio)).toBe(true);
+  });
+  it("anunciar el enlace de pago en el resumen no lo invalida", () => {
+    expect(confirmoEsteResumen(conSi(`Del 5 al 8 de julio, 1.550 €. ${condiciones} ¿Lo confirmas? Si me dices que sí te mando el enlace de pago.`), julio)).toBe(true);
+  });
+  it("«no se devuelve» y decimales", () => {
+    const d = { ...julio, importe: 1237.5 };
+    expect(confirmoEsteResumen(conSi(`Del 5 al 8 de julio, 1.237,5 €. Una vez reservada no se devuelve el importe. Normas: https://villacampito.com/#normas`), d)).toBe(true);
+  });
+  it("otro mes, o solo las horas, no valen", () => {
+    expect(confirmoEsteResumen(conSi(`Del 5 al 8 de agosto, 1.550 €. ${condiciones}`), julio)).toBe(false);
+    const d14 = { primerDia: "2027-07-14", ultimoDia: "2027-07-15", importe: 900 };
+    expect(confirmoEsteResumen(conSi(`Entrada el miércoles a las 14:00 y salida el viernes a las 10:00 de julio, 900 €. ${condiciones}`), { ...d14, ultimoDia: "2027-07-09" })).toBe(false);
+  });
+  it("explica lo que falta", () => {
+    expect(faltaEnElResumen(conSi(`Del 5 al 8 de julio. ${condiciones}`), julio)).toMatch(/importe exacto/);
+  });
+});
+
+describe("FlavIA: bordes de la presentación", () => {
+  it("nombres compuestos y frases que no son un nombre", () => {
+    expect(conPresentacion("Hola, María José, el precio es 250 €.")).toBe(`${PRESENTACION} El precio es 250 €.`);
+    expect(conPresentacion("Hola, Mañana te digo el precio.")).toBe(`${PRESENTACION} Mañana te digo el precio.`);
+    expect(conPresentacion("Hola, Villa Campito tiene piscina.")).toBe(`${PRESENTACION} Villa Campito tiene piscina.`);
+    expect(conPresentacion("¡Hola de nuevo! Te cuento.")).toBe(`${PRESENTACION} Te cuento.`);
   });
 });

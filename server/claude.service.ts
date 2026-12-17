@@ -13,6 +13,7 @@ import {
   getMessagesForClaude,
   getConversationById,
   iaContestoHacePoco,
+  setConversationPhoneSiFalta,
 } from "./whatsapp.db";
 import { getAllOccupiedDates } from "./db";
 import { fechasOcupadasFuturas, hoyEnMadrid, prepararHistorialClaude, type MensajeClaude } from "./whatsappUtil";
@@ -22,7 +23,8 @@ import {
   conPresentacion,
   consultarFechas,
   textoCalendario,
-  confirmoEsteResumen,
+  faltaEnElResumen,
+  PREFIJO_PROPIETARIO,
   seccionReservasCliente,
   datosCrearReserva,
   lineaEnlacePago,
@@ -117,12 +119,16 @@ async function crearReserva(input: Entrada, turno: Turno): Promise<{ texto: stri
     };
   }
 
-  if (!confirmoEsteResumen(turno.historial, { primerDia: d.primerDia, ultimoDia: d.ultimoDia, importe: d.importeVisto })) {
+  const falta = faltaEnElResumen(turno.historial, { primerDia: d.primerDia, ultimoDia: d.ultimoDia, importe: d.importeVisto });
+  if (falta) {
     return {
-      texto:
-        "Todavía no puedes crear la reserva: tu ÚLTIMO mensaje tiene que ser el resumen de ESTA reserva (día de entrada y de salida con horas, personas, el importe exacto, que la reserva es firme y no hay devolución y el enlace a las normas) y el cliente tiene que haber contestado que lo confirma. Mándale ese resumen ahora.",
+      texto: `Todavía no puedes crear la reserva: ${falta}. Tu ÚLTIMO mensaje tiene que ser el resumen de ESTA reserva (día y mes de entrada y de salida con sus horas, personas, el importe exacto, que la reserva es firme y no hay devolución y el enlace a las normas) y el cliente tiene que contestar que lo confirma. Mándale ahora ese resumen completo.`,
       error: true,
     };
+  }
+  // Conversación sin teléfono (identificador oculto): se queda con el que ha dado el cliente.
+  if (!turno.telefono) {
+    await setConversationPhoneSiFalta(turno.conversationId, d.telefono).catch(() => undefined);
   }
 
   if (!stripeConfigurado()) {
@@ -138,8 +144,7 @@ async function crearReserva(input: Entrada, turno: Turno): Promise<{ texto: stri
       if (ahora - t > 60 * 60_000) solicitudesAvisadas.delete(k);
     });
     if (!solicitudesAvisadas.has(clave)) {
-      solicitudesAvisadas.set(clave, ahora);
-      await avisarSolicitudReservaWhatsapp({
+      const avisado = await avisarSolicitudReservaWhatsapp({
         nombre: d.nombre,
         telefono: d.telefono,
         email: d.email,
@@ -148,7 +153,18 @@ async function crearReserva(input: Entrada, turno: Turno): Promise<{ texto: stri
         salida,
         importe: d.importeVisto,
         motivo: "El pago online aún no está activo: escríbele para cerrar la reserva.",
-      }).catch((err) => console.error("[FlavIA] No se ha podido avisar al dueño:", err));
+      }).catch((err) => {
+        console.error("[FlavIA] No se ha podido avisar al dueño:", err);
+        return false;
+      });
+      if (!avisado) {
+        return {
+          texto:
+            "El pago online aún no está activo y ahora mismo no se ha podido avisar al propietario. Dile que has tomado nota y que el propietario le escribirá para cerrar la reserva; los días NO quedan bloqueados hasta entonces.",
+          error: true,
+        };
+      }
+      solicitudesAvisadas.set(clave, ahora);
     }
     return {
       texto:
@@ -167,6 +183,8 @@ async function crearReserva(input: Entrada, turno: Turno): Promise<{ texto: stri
       personas: d.personas,
       aceptaNormas: true,
       importeVisto: d.importeVisto,
+      // El teléfono del propio WhatsApp: puede cerrar sus pagos abiertos anteriores.
+      telefonoVerificado: turno.telefono === d.telefono,
     });
     turno.reserva = { codigo: r.codigo, url: r.url, importe: d.importeVisto, nueva: true };
     console.log(`[FlavIA] Reserva preparada por WhatsApp para +${d.telefono}: ${d.primerDia} a ${d.ultimoDia}, ${d.importeVisto} €`);
@@ -196,7 +214,11 @@ export async function generateReply(conversationId: number, incomingText: string
     getMessagesForClaude(conversationId, CONTEXT_MESSAGES),
     iaContestoHacePoco(conversationId),
     telefono
-      ? reservasDelTelefono(telefono).catch((err) => {
+      ? // Si Stripe tarda, se contesta sin esa sección antes que hacer esperar al cliente.
+        Promise.race([
+          reservasDelTelefono(telefono),
+          new Promise<ReservaDelCliente[]>((r) => setTimeout(() => r([]), 6000)),
+        ]).catch((err) => {
           console.error("[FlavIA] No se han podido leer las reservas del cliente:", err);
           return [] as ReservaDelCliente[];
         })
@@ -228,9 +250,10 @@ export async function generateReply(conversationId: number, incomingText: string
 
   try {
     let textoFinal = "";
+    let forzarTexto = false;
     for (let vuelta = 0; vuelta < MAX_VUELTAS; vuelta++) {
-      // En la última vuelta se le obliga a contestar con texto.
-      const ultima = vuelta === MAX_VUELTAS - 1;
+      // En la última vuelta (o tras cortarse a mitad de una herramienta) se le obliga a contestar con texto.
+      const ultima = forzarTexto || vuelta === MAX_VUELTAS - 1;
       const response = await client.messages.create({
         model: MODEL,
         max_tokens: MAX_TOKENS,
@@ -242,7 +265,10 @@ export async function generateReply(conversationId: number, incomingText: string
 
       const llamadas = response.content.filter((b): b is Anthropic.ToolUseBlock => b.type === "tool_use");
       if (response.stop_reason === "max_tokens" && llamadas.length) {
-        throw new Error("Respuesta cortada a mitad de una herramienta");
+        // Herramienta cortada: no se ejecuta; se repite pidiendo solo texto.
+        if (ultima) throw new Error("Respuesta cortada a mitad de una herramienta");
+        forzarTexto = true;
+        continue;
       }
       if (response.stop_reason === "tool_use" && llamadas.length) {
         messages.push({ role: "assistant", content: response.content });
@@ -270,9 +296,11 @@ export async function generateReply(conversationId: number, incomingText: string
     // Los enlaces de pago los pone SIEMPRE el servidor: el modelo podría
     // recortarlos o copiar uno caducado del historial.
     let texto = quitarEnlacesDePago(textoFinal);
+    // Por si copia la marca de los mensajes del propietario.
+    while (texto.startsWith(PREFIJO_PROPIETARIO.trim())) texto = texto.slice(PREFIJO_PROPIETARIO.trim().length).trim();
     if (turno.reserva) {
       if (!texto) texto = "Te he preparado la reserva. Tienes 30 minutos para pagar con tarjeta; al pagar, los días quedan bloqueados a tu nombre y te llega la confirmación por WhatsApp y por correo.";
-      texto = `${texto}\n\n${lineaEnlacePago(turno.reserva.url, turno.reserva.importe)}`;
+      texto = `${texto}\n\n${lineaEnlacePago(turno.reserva.url, turno.reserva.importe, turno.reserva.nueva)}`;
     }
     if (!texto) throw new Error("Claude no ha devuelto texto");
     if (!yaSePresento) texto = conPresentacion(texto);

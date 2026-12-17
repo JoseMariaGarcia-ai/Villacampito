@@ -205,6 +205,8 @@ export type DatosReserva = {
   aceptaNormas: boolean;
   /** Importe que vio el cliente, en euros: si no coincide con el real, se avisa. */
   importeVisto: number;
+  /** El teléfono es el del propio WhatsApp del cliente (FlavIA): puede cerrar sus pagos abiertos aunque cambie el correo. */
+  telefonoVerificado?: boolean;
 };
 
 export async function crearReservaYPago(d: DatosReserva): Promise<{ url: string; codigo: string }> {
@@ -231,7 +233,7 @@ export async function crearReservaYPago(d: DatosReserva): Promise<{ url: string;
 
   // Si el mismo cliente vuelve atrás desde el pago y lo intenta de nuevo, sus
   // pagos abiertos anteriores se cierran para que no le bloqueen sus propios días.
-  await soltarPendientesDelTelefono(telefono);
+  await soltarPendientesDelTelefono(telefono, d.telefonoVerificado ? null : email);
 
   const { reserva, cot } = await enExclusiva(async () => {
     const db = await dbObligatoria();
@@ -345,8 +347,12 @@ async function soltarPendiente(r: Reserva, estado: "cancelada" | "expirada"): Pr
   return true;
 }
 
-/** Cierra los pagos abiertos de un teléfono y comprueba que no tenga demasiados. */
-async function soltarPendientesDelTelefono(telefono: string) {
+/**
+ * Cierra los pagos abiertos de un teléfono que son de la misma persona (mismo
+ * correo) y comprueba que no tenga demasiados. Con solo el teléfono, que
+ * cualquiera puede escribir, no se cierra el pago de nadie.
+ */
+async function soltarPendientesDelTelefono(telefono: string, email: string | null) {
   const db = await dbObligatoria();
   const abiertas = await db
     .select()
@@ -355,6 +361,10 @@ async function soltarPendientesDelTelefono(telefono: string) {
     .limit(10);
   let quedan = 0;
   for (const r of abiertas) {
+    if (email !== null && (r.email ?? "").trim().toLowerCase() !== email.trim().toLowerCase()) {
+      quedan++;
+      continue;
+    }
     const soltada = await soltarPendiente(r, "cancelada").catch(() => false);
     if (!soltada) quedan++;
   }
@@ -672,7 +682,7 @@ export async function cancelarReservaPendiente(codigo: string) {
 
 export type ReservaDelCliente = {
   localizador: string;
-  estado: "pendiente" | "pagada";
+  estado: "pendiente" | "pagada" | "conflicto";
   entrada: string;
   salida: string;
   personas: number | null;
@@ -692,7 +702,7 @@ export async function reservasDelTelefono(telefono: string): Promise<ReservaDelC
   const filas = await db
     .select()
     .from(reservas)
-    .where(and(eq(reservas.telefono, telefono), inArray(reservas.estado, ["pendiente", "pagada"])))
+    .where(and(eq(reservas.telefono, telefono), inArray(reservas.estado, ["pendiente", "pagada", "conflicto"])))
     .orderBy(desc(reservas.createdAt))
     .limit(10);
   const lista: ReservaDelCliente[] = [];
@@ -711,7 +721,7 @@ export async function reservasDelTelefono(telefono: string): Promise<ReservaDelC
       }
     }
     if (r.estado === "pendiente" && !urlPago) continue; // pago cerrado: ya no cuenta
-    if (r.estado !== "pendiente" && r.estado !== "pagada") continue;
+    if (r.estado !== "pendiente" && r.estado !== "pagada" && r.estado !== "conflicto") continue;
     if (r.salida < hoy) continue;
     lista.push({
       localizador: localizador(r),

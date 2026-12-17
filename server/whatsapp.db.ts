@@ -232,6 +232,16 @@ export async function getConversationByPhone(phone: string): Promise<WhatsappCon
   return rows[0] ?? null;
 }
 
+/** Pone el teléfono a una conversación que no lo tenía (identificador oculto de WhatsApp). */
+export async function setConversationPhoneSiFalta(id: number, phone: string) {
+  const db = await getDb();
+  if (!db) return;
+  await db
+    .update(whatsappConversations)
+    .set({ phone })
+    .where(and(eq(whatsappConversations.id, id), rawSql`${whatsappConversations.phone} IS NULL`));
+}
+
 /** Conversación por su id (para saber el teléfono del cliente). */
 export async function getConversationById(id: number): Promise<WhatsappConversation | null> {
   const db = await getDb();
