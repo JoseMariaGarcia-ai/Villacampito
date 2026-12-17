@@ -6,7 +6,7 @@
  */
 
 import { useEffect, useMemo, useState } from "react";
-import { ChevronLeft, ChevronRight, Loader2, MessageCircle, CalendarCheck, Info } from "lucide-react";
+import { ChevronLeft, ChevronRight, Loader2, MessageCircle, CalendarCheck, Info, Tag } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import {
   cotizar,
@@ -25,6 +25,7 @@ import {
   type AjusteDia,
   type Cotizacion,
 } from "@shared/tarifas";
+import { ofertaMasDias, type OfertaDias, type OpcionDias } from "@shared/ofertasDias";
 import FormularioReserva from "./FormularioReserva";
 import { enlaceWhatsappConsulta } from "./whatsappReserva";
 
@@ -171,8 +172,15 @@ export default function CalendarioReservas() {
       setCompleto(true);
       return;
     }
-    // Agosto con una semana empezada: el último día se lleva al domingo de esa semana.
-    if (inicio && !completo && dia > inicio && lunesDeAgosto(inicio) === inicio && lunesDeAgosto(dia) !== null) {
+    // Agosto con una semana empezada (o entrando antes de agosto): el último día se
+    // lleva al domingo de esa semana.
+    if (
+      inicio &&
+      !completo &&
+      dia > inicio &&
+      lunesDeAgosto(dia) !== null &&
+      (lunesDeAgosto(inicio) === inicio || !temporadaDe(inicio)?.precios.soloSemanas)
+    ) {
       const domingo = sumarDias(dia, (7 - diaSemana(dia)) % 7);
       if (!diasEntre(inicio, domingo).some((d) => ocupados.has(d))) {
         setFin(domingo);
@@ -191,6 +199,14 @@ export default function CalendarioReservas() {
       return;
     }
     setFin(dia);
+    setCompleto(true);
+  };
+
+  // Oferta de más días: 2 o más días entre semana con descuento, o los precios del fin de semana.
+  const oferta = inicio && fin ? ofertaMasDias(inicio, fin, ctxCot) : null;
+  const elegirOpcion = (o: OpcionDias) => {
+    setInicio(o.primero);
+    setFin(o.ultimo);
     setCompleto(true);
   };
 
@@ -322,6 +338,8 @@ export default function CalendarioReservas() {
         ) : (
           <ResumenSeleccion
             aviso={inicio ? textoMinimo(inicio, especiales, ajustes) : null}
+            oferta={oferta}
+            onElegir={elegirOpcion}
             cotizacion={cotizacion}
             completo={completo}
             onReservar={() => setFormAbierto(true)}
@@ -348,9 +366,50 @@ export default function CalendarioReservas() {
   );
 }
 
+/** Recuadro con las opciones de más días (cada botón elige esa estancia). */
+function OfertaMasDias({ oferta, onElegir }: { oferta: OfertaDias; onElegir: (o: OpcionDias) => void }) {
+  return (
+    <div className="mb-3 border-2 border-[oklch(0.72_0.15_60)] bg-[oklch(0.72_0.15_60)]/10 p-3" role="note" aria-live="polite">
+      <p className="flex items-center gap-2 font-heading font-semibold text-sm text-[oklch(0.35_0.08_60)]">
+        <Tag className="w-4 h-4 shrink-0 text-[oklch(0.72_0.15_60)]" />
+        {oferta.titulo}
+      </p>
+      <p className="mt-1 text-xs text-[oklch(0.4_0.01_250)]">{oferta.texto}</p>
+      <div className="mt-2 grid gap-1.5">
+        {oferta.opciones.map((o) => (
+          <button
+            key={`${o.primero}-${o.ultimo}`}
+            type="button"
+            onClick={() => onElegir(o)}
+            aria-pressed={o.actual}
+            className={`flex items-center justify-between gap-2 px-3 py-2 text-left text-sm border transition-colors ${
+              o.actual
+                ? "bg-[oklch(0.28_0.07_245)] border-[oklch(0.28_0.07_245)] text-white"
+                : "bg-white border-[oklch(0.72_0.15_60)]/50 text-[oklch(0.28_0.07_245)] hover:bg-[oklch(0.72_0.15_60)]/15"
+            }`}
+          >
+            <span>
+              {o.etiqueta}
+              {o.actual && <span className="ml-1 text-xs opacity-80">· tu selección</span>}
+            </span>
+            <span className="whitespace-nowrap font-semibold">
+              {euros(o.importe)}
+              <span className={`block text-[10px] font-normal text-right ${o.actual ? "text-white/80" : "text-[oklch(0.5_0.01_250)]"}`}>
+                {euros(o.porDia)}/día
+              </span>
+            </span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function ResumenSeleccion({
   pagoOnline,
   aviso,
+  oferta,
+  onElegir,
   cotizacion,
   completo,
   onReservar,
@@ -358,6 +417,8 @@ function ResumenSeleccion({
 }: {
   pagoOnline: boolean;
   aviso: string | null;
+  oferta: OfertaDias | null;
+  onElegir: (o: OpcionDias) => void;
   cotizacion: Cotizacion | null;
   completo: boolean;
   onReservar: () => void;
@@ -370,6 +431,7 @@ function ResumenSeleccion({
   const avisoVisible = aviso && cotizacion.tipo !== "no_disponible" ? aviso : null;
   return (
     <div className="border border-[oklch(0.9_0.005_250)] p-4">
+      {oferta && <OfertaMasDias oferta={oferta} onElegir={onElegir} />}
       {avisoVisible && (
         <p className="mb-3 flex items-start gap-2 text-sm text-[oklch(0.35_0.06_60)] bg-[oklch(0.72_0.15_60)]/10 border border-[oklch(0.72_0.15_60)]/30 p-2.5">
           <Info className="w-4 h-4 mt-0.5 shrink-0 text-[oklch(0.72_0.15_60)]" />

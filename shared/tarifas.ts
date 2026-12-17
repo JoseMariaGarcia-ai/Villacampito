@@ -485,7 +485,7 @@ function cotizarVariasTemporadas(
     if (esAgosto(tramo[0])) {
       if (tramo.every(libreAMano)) {
         total += tramo.reduce((acc, d) => acc + precioAMano(d)!, 0);
-        partes.push(`${tramo.length} día${tramo.length === 1 ? "" : "s"} de agosto`);
+        partes.push(`${tramo.length} día${tramo.length === 1 ? "" : "s"} de agosto (precio puesto a mano)`);
         continue;
       }
       const p = temporadaDe(tramo[0])!.precios;
@@ -495,7 +495,7 @@ function cotizarVariasTemporadas(
       const semanas = tramo.length / 7;
       const bruto = tramo.reduce((acc, d) => acc + (precioAMano(d) ?? temporadaDe(d)!.precios.semana! / 7), 0);
       total += semanas >= 2 ? bruto * (1 - DESCUENTO_SEMANAS_AGOSTO) : bruto;
-      partes.push(semanas === 1 ? "semana de agosto" : `${semanas} semanas de agosto (−${Math.round(DESCUENTO_SEMANAS_AGOSTO * 100)} %)`);
+      partes.push(semanas === 1 ? "Semana de agosto" : `${semanas} semanas de agosto (−${Math.round(DESCUENTO_SEMANAS_AGOSTO * 100)} %)`);
       continue;
     }
     const temporadas = new Set(tramo.filter((d) => !ctx.especiales.has(d) && temporadaDe(d)).map((d) => temporadaDe(d)!.precios));

@@ -24,6 +24,7 @@ import {
   type Cotizacion,
 } from "../shared/tarifas";
 import { CAPACIDAD_PERSONAS } from "../shared/normas";
+import { ofertaMasDias, textoOfertaMasDias } from "../shared/ofertasDias";
 import { normalizarTelefono } from "./whatsappUtil";
 import { PREFIJO_PROPIETARIO } from "./promptAgente";
 
@@ -45,6 +46,10 @@ export const INSTRUCCIONES_AGENTE = `## Quién eres y cómo reservas (estas inst
 - PRECIOS Y DISPONIBILIDAD: nunca calcules un precio de memoria ni digas que una fecha está libre sin comprobarlo. Usa SIEMPRE la herramienta consultar_fechas para unas fechas concretas, y ver_calendario cuando pregunte qué días o fines de semana quedan libres en un periodo. Lo que devuelven es el precio y la disponibilidad reales (los mismos que el calendario de la web).
 - FECHAS: la entrada es a las ${HORA_ENTRADA} y la salida a las ${HORA_SALIDA}. Cada «día» de estancia es una noche: «del viernes 10 al domingo 12» es entrada el viernes 10 y salida el domingo 12 (2 días). Si dice «solo el sábado 11», es entrada el sábado 11 y salida el domingo 12. Si no está claro, pregunta. Di siempre el día y la hora de entrada y de salida.
 - MÍNIMOS: si la herramienta dice que esas fechas no se pueden reservar así (por ejemplo, un solo día en fin de semana de temporada alta, o días sueltos en agosto), explícaselo con el motivo que te da y propón la opción válida más parecida (por ejemplo, el fin de semana de 2 días o la semana de lunes a lunes) con su precio, comprobándolo antes con consultar_fechas.
+- VENDER MÁS DÍAS: quedarse más días le sale más barato por día, así que intenta cerrar la venta ofreciéndolos, con naturalidad y sin presionar. Cuando consultar_fechas te dé «OFRÉCELE TAMBIÉN», úsalo en ese mismo mensaje:
+  · Si pide un solo día entre semana (de lunes a jueves): dale su precio y ofrécele 2 o 3 días seguidos con el 20 % de descuento, con el total y lo que le sale por día. Ejemplo: «El martes 3 sale por 250 €. Si te quedas martes y miércoles, tienes un 20 % de descuento: 400 € los dos días (200 € por día)» (los importes, siempre los que te da la herramienta).
+  · Si pregunta por un fin de semana o por un día de fin de semana: dale el precio de 2 días (viernes y sábado, o sábado y domingo) y el de 3 días (viernes a domingo), y destaca que el tercer día sale muy económico.
+  · Ofrécelo una vez; si dice que no, respeta lo que ha elegido.
 - Si una fecha da «consultar» (fechas especiales como Feria, Semana Santa o Navidad, o estancias largas), no des precio: dile que le pasas la consulta al propietario y que le escribirá.
 - RESERVAR: cuando quiera reservar, ofrécele las dos opciones en una frase: «Si quieres, te hago la reserva por aquí mismo y te mando el enlace de pago, o si lo prefieres puedes hacerla tú en la web: ${URL_RESERVAR}».
 - Para reservar por aquí necesitas: fechas de entrada y salida, nombre y apellidos, correo electrónico y número de personas (máximo ${CAPACIDAD_PERSONAS}). El teléfono es el de este WhatsApp (no lo pidas, salvo que la herramienta diga que falta).
@@ -307,7 +312,10 @@ export function datosCrearReserva(input: Entrada, telefonoConversacion: string |
 export function consultarFechas(input: Entrada, ctx: ContextoCotizacion): string {
   const rango = rangoEstancia(input.dia_entrada, input.dia_salida);
   if ("error" in rango) return `ERROR: ${rango.error}`;
-  return textoCotizacion(cotizar(rango.primero, rango.ultimo, ctx), ctx);
+  const texto = textoCotizacion(cotizar(rango.primero, rango.ultimo, ctx), ctx);
+  // Lo mismo que enseña la web: más días con su precio, para ofrecérselos.
+  const oferta = ofertaMasDias(rango.primero, rango.ultimo, ctx);
+  return oferta ? `${texto}\n\nOFRÉCELE TAMBIÉN (precios reales, ya comprobados):\n${textoOfertaMasDias(oferta)}` : texto;
 }
 
 /** Quita del texto del modelo cualquier enlace de pago de Stripe (lo pone el servidor). */
