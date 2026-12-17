@@ -170,14 +170,14 @@ export async function diasNoDisponibles(telefonoPropio?: string | null): Promise
   ]);
 }
 
-/** Noches ocupadas en Booking (las de la propia web que pudieran volver, no). */
+/** Noches ocupadas en Booking tal como las da su calendario (para pintarlas en el panel). */
 export async function diasDeBooking(): Promise<string[]> {
   const db = await getDb();
   if (!db) return [];
   const filas = await db
-    .select({ fecha: calendarioExterno.fecha, resumen: calendarioExterno.resumen })
+    .select({ fecha: calendarioExterno.fecha })
     .from(calendarioExterno)
-    .catch(() => [] as Array<{ fecha: string; resumen: string | null }>);
+    .catch(() => [] as Array<{ fecha: string }>);
   return filas.map((f) => f.fecha).sort();
 }
 
@@ -475,6 +475,7 @@ export async function confirmarPagoDeSesion(sesion: SesionCheckout): Promise<Res
         .select({ fecha: calendarioExterno.fecha, resumen: calendarioExterno.resumen })
         .from(calendarioExterno)
         .where(inArray(calendarioExterno.fecha, dias))
+        .catch(() => [] as Array<{ fecha: string; resumen: string | null }>)
     ).filter((x) => !/\(web\)/i.test(x.resumen ?? ""));
     if (!motivoConflicto && (deOtra.length > 0 || manuales.length > 0)) {
       motivoConflicto = "Pagada, pero esos días ya estaban ocupados. Hay que hablar con el cliente (cambiar fechas o devolver el pago).";

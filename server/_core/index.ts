@@ -204,7 +204,14 @@ async function runMigrations() {
       \`ultimoError\` VARCHAR(500) NULL,
       \`dias\` INT NULL,
       \`avisoErrorAt\` TIMESTAMP NULL,
-      \`conflictosAvisados\` TEXT NULL
+      \`conflictosAvisados\` TEXT NULL,
+      \`copiasRevisadasAt\` TIMESTAMP NULL,
+      \`exportPedidoAt\` TIMESTAMP NULL,
+      \`caidaHuella\` VARCHAR(64) NULL
+    )`);
+    await conn.execute(`CREATE TABLE IF NOT EXISTS \`bookingCopias\` (
+      \`fecha\` VARCHAR(10) NOT NULL PRIMARY KEY,
+      \`creadoAt\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
     )`);
 
     // Pausa de la IA cuando una persona contesta a mano (30 min).

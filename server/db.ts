@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
 
 let _db: ReturnType<typeof drizzle> | null = null;
@@ -18,7 +18,7 @@ export async function getDb() {
 
 /* ── Occupied Dates helpers ── */
 
-import { occupiedDates } from "../drizzle/schema";
+import { occupiedDates, bookingCopias } from "../drizzle/schema";
 import { asc } from "drizzle-orm";
 import { normalizarTelefono } from "./whatsappUtil";
 
@@ -42,7 +42,22 @@ export async function addOccupiedDates(dates: string[]): Promise<number> {
       console.warn(`[DB] Could not add date ${date}:`, e);
     }
   }
+  await olvidarCopiasDeBooking(dates);
   return added;
+}
+
+/**
+ * Cerrar o abrir a mano un día en el panel deja claro que es decisión del dueño:
+ * deja de contar como copia de Booking (ver sincronizacionBooking.ts).
+ */
+async function olvidarCopiasDeBooking(dates: string[]) {
+  const db = await getDb();
+  if (!db || !dates.length) return;
+  try {
+    await db.delete(bookingCopias).where(inArray(bookingCopias.fecha, dates));
+  } catch (e) {
+    console.warn("[DB] Could not update bookingCopias:", e);
+  }
 }
 
 export async function removeOccupiedDates(dates: string[]): Promise<number> {
@@ -57,6 +72,7 @@ export async function removeOccupiedDates(dates: string[]): Promise<number> {
       console.warn(`[DB] Could not remove date ${date}:`, e);
     }
   }
+  await olvidarCopiasDeBooking(dates);
   return removed;
 }
 

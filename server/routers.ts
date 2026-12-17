@@ -354,7 +354,13 @@ export const appRouter = router({
       const { sincronizarBooking } = await import("./sincronizacionBooking");
       const r = await sincronizarBooking();
       if (!r.ok) throw new TRPCError({ code: "BAD_REQUEST", message: r.error ?? "No se ha podido leer Booking" });
-      return { ok: true, dias: r.dias ?? 0 };
+      return { ok: true, dias: r.dias ?? 0, aviso: r.aviso ?? null };
+    }),
+
+    /** Panel: quedarse como cierres propios los días cerrados a mano que también tenía Booking. */
+    mantenerCopiasBooking: adminProcedure.mutation(async () => {
+      const { mantenerCopiasCerradas } = await import("./sincronizacionBooking");
+      return { ok: true, dias: await mantenerCopiasCerradas() };
     }),
   }),
 

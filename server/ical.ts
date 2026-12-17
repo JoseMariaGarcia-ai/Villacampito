@@ -53,18 +53,28 @@ export function leerICal(texto: string): EventoICal[] {
   if (!lineas.length || lineas[0].toUpperCase() !== "BEGIN:VCALENDAR") throw new Error("La respuesta no es un calendario iCal");
   if (!lineas.some((l) => l.toUpperCase() === "END:VCALENDAR")) throw new Error("El calendario llega cortado");
   const eventos: EventoICal[] = [];
-  let actual: (Partial<EventoICal> & { duracion?: number; cancelado?: boolean; dtstartCrudo?: string }) | null = null;
+  let actual:
+    | (Partial<EventoICal> & { duracion?: number; cancelado?: boolean; dtstartCrudo?: string; dtendCrudo?: string })
+    | null = null;
+  // Bloques metidos dentro del evento (p. ej. una alarma VALARM): sus propiedades no son del evento.
+  let anidados = 0;
   for (const linea of lineas) {
     const dosPuntos = linea.indexOf(":");
     if (dosPuntos < 0) continue;
     const nombre = linea.slice(0, dosPuntos).split(";")[0].trim().toUpperCase();
     const valor = linea.slice(dosPuntos + 1);
-    if (nombre === "BEGIN" && valor.trim().toUpperCase() === "VEVENT") {
+    const bloque = valor.trim().toUpperCase();
+    if (nombre === "BEGIN" && bloque === "VEVENT") {
       if (actual) throw new Error("Hay un evento sin cerrar en el calendario");
       actual = {};
-    } else if (nombre === "END" && valor.trim().toUpperCase() === "VEVENT") {
+      anidados = 0;
+    } else if (nombre === "END" && bloque === "VEVENT") {
       if (!actual) continue;
+      if (anidados > 0) throw new Error("Hay un evento con un bloque sin cerrar");
       if (!actual.inicio) throw new Error(`Hay un evento con una fecha que no se entiende (${actual.dtstartCrudo ?? "sin fecha"})`);
+      if (actual.dtendCrudo !== undefined && (!actual.fin || actual.fin < actual.inicio)) {
+        throw new Error(`Hay un evento con una fecha de fin que no se entiende (${actual.dtendCrudo})`);
+      }
       if (!actual.cancelado) {
         // Sin DTEND: su duración o, si no la hay, un día.
         const fin =
@@ -74,11 +84,18 @@ export function leerICal(texto: string): EventoICal[] {
         eventos.push({ inicio: actual.inicio, fin, uid: actual.uid ?? null, resumen: actual.resumen ?? null });
       }
       actual = null;
-    } else if (actual) {
+    } else if (actual && nombre === "BEGIN") {
+      anidados++;
+    } else if (actual && nombre === "END") {
+      anidados = Math.max(0, anidados - 1);
+    } else if (actual && anidados === 0) {
       if (nombre === "DTSTART") {
         actual.dtstartCrudo = valor.trim().slice(0, 40);
         actual.inicio = fechaICal(valor) ?? undefined;
-      } else if (nombre === "DTEND") actual.fin = fechaICal(valor) ?? undefined;
+      } else if (nombre === "DTEND") {
+        actual.dtendCrudo = valor.trim().slice(0, 40);
+        actual.fin = fechaICal(valor) ?? undefined;
+      }
       else if (nombre === "DURATION") actual.duracion = diasDeDuracion(valor);
       else if (nombre === "STATUS") actual.cancelado = valor.trim().toUpperCase() === "CANCELLED";
       else if (nombre === "UID") actual.uid = valor.trim().slice(0, 200);

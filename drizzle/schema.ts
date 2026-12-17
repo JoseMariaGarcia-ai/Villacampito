@@ -291,4 +291,20 @@ export const sincronizaciones = mysqlTable("sincronizaciones", {
   avisoErrorAt: timestamp("avisoErrorAt"),
   /** Fechas en conflicto ya avisadas al dueño (separadas por comas). */
   conflictosAvisados: text("conflictosAvisados"),
+  /** Cuándo se revisaron (una sola vez) los días cerrados a mano que también tenía Booking. */
+  copiasRevisadasAt: timestamp("copiasRevisadasAt"),
+  /** Última vez que Booking pidió el calendario de la web. */
+  exportPedidoAt: timestamp("exportPedidoAt"),
+  /** Huella de una lectura con muchas menos noches, pendiente de confirmar. */
+  caidaHuella: varchar("caidaHuella", { length: 64 }),
+});
+
+/**
+ * Días cerrados a mano en el panel que también tenía Booking al conectarlo
+ * (copias hechas a mano). No se exportan a Booking y se abren solos cuando
+ * Booking los libera. No se borra nada del panel al conectar.
+ */
+export const bookingCopias = mysqlTable("bookingCopias", {
+  fecha: varchar("fecha", { length: 10 }).primaryKey(),
+  creadoAt: timestamp("creadoAt").defaultNow().notNull(),
 });

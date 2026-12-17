@@ -253,6 +253,7 @@ function SincronizacionBooking({ password }: { password: string }) {
     },
     onError: refrescar,
   });
+  const mantener = trpc.reservas.mantenerCopiasBooking.useMutation({ onSuccess: refrescar, onError: refrescar });
   const [url, setUrl] = useState("");
   const [copiado, setCopiado] = useState(false);
   const e = estado.data;
@@ -267,7 +268,7 @@ function SincronizacionBooking({ password }: { password: string }) {
       /* el texto se puede copiar a mano */
     }
   };
-  const error = guardar.error?.message || sincronizar.error?.message;
+  const error = guardar.error?.message || sincronizar.error?.message || mantener.error?.message;
 
   return (
     <section>
@@ -293,6 +294,25 @@ function SincronizacionBooking({ password }: { password: string }) {
                   {e.ultimaSync ? `Última lectura: ${fechaHora(e.ultimaSync)} · ${e.dias ?? 0} noches ocupadas en Booking` : "Aún no se ha leído."}
                 </p>
                 {e.ultimoError && <p className="text-red-600">Último error: {e.ultimoError}</p>}
+                {e.copias.length > 0 && (
+                  <div className="mt-2 rounded-lg bg-blue-50 border border-blue-100 p-2 text-xs text-gray-700">
+                    <p>
+                      Estos días los tenías cerrados a mano y Booking también los tiene ocupados:{" "}
+                      {e.copias.map((f) => fechaCorta(f)).join(", ")}. Se toman como copia de Booking: no se le mandan
+                      y se abrirán solos en la web cuando Booking los libere.
+                    </p>
+                    <button
+                      type="button"
+                      disabled={mantener.isPending}
+                      onClick={() => {
+                        if (window.confirm("¿Dejar esos días cerrados en la web aunque Booking los libere?")) mantener.mutate({ password });
+                      }}
+                      className="mt-1 underline text-[#003580] disabled:opacity-50"
+                    >
+                      Son cierres míos: mantenerlos cerrados
+                    </button>
+                  </div>
+                )}
                 <div className="flex flex-wrap gap-2 pt-1">
                   <button
                     type="button"
@@ -358,7 +378,11 @@ function SincronizacionBooking({ password }: { password: string }) {
             )}
           </div>
           {error && <p className="text-xs text-red-600">{error}</p>}
-          {sincronizar.data && <p className="text-xs text-green-700">Leído: {sincronizar.data.dias} noches ocupadas en Booking.</p>}
+          {sincronizar.data && (
+            <p className={`text-xs ${sincronizar.data.aviso ? "text-amber-700" : "text-green-700"}`}>
+              Leído: {sincronizar.data.dias} noches ocupadas en Booking.{sincronizar.data.aviso ? ` ${sincronizar.data.aviso}` : ""}
+            </p>
+          )}
         </div>
       )}
     </section>

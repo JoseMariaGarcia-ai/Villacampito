@@ -146,11 +146,11 @@ function AdminCalendar({
               onClick={() => canSelect && toggleDay(dateStr)}
               disabled={!canSelect}
               className={`relative aspect-square flex items-center justify-center text-sm rounded-lg transition-all ${bgClass} ${
-                !canSelect ? "opacity-40 cursor-not-allowed" : "cursor-pointer"
+                !canSelect ? (enBooking && !isOccupied ? "cursor-not-allowed" : "opacity-40 cursor-not-allowed") : "cursor-pointer"
               } ${isToday ? "ring-2 ring-blue-400" : ""}`}
             >
               {day}
-              {enBooking && <span className="absolute bottom-0.5 text-[8px] leading-none opacity-90">Booking</span>}
+              {enBooking && <span className="absolute inset-x-0 bottom-0.5 text-center text-[8px] leading-none opacity-90">Booking</span>}
             </button>
           );
         })}

@@ -5,16 +5,17 @@
 //   (tabla calendarioExterno, que se rehace entera en cada lectura buena).
 // - Web → Booking: /api/calendario/<clave>.ics da las reservas pagadas en la web
 //   y los días cerrados a mano, para pegarlo en «Importar calendario» de Booking.
-//   Los días que se habían copiado a mano de Booking se quitan del panel en la
-//   primera lectura (desde entonces los lleva la sincronización y se abren solos
-//   si Booking cancela).
+//   Los días que se habían copiado a mano de Booking (cerrados en el panel y que
+//   Booking ya tenía al conectarlo) se apuntan una sola vez en bookingCopias: no se
+//   borran del panel, no se exportan a Booking y se abren solos cuando Booking los
+//   libera. El dueño puede quedárselos como cierres propios desde el panel.
 // Si una reserva de Booking choca con una de la web, o la lectura falla horas
 // seguidas, se avisa al dueño.
 
-import { randomBytes, timingSafeEqual } from "crypto";
+import { createHash, randomBytes, timingSafeEqual } from "crypto";
 import { and, eq, gte, inArray, sql } from "drizzle-orm";
 import { getDb } from "./db";
-import { calendarioExterno, sincronizaciones, occupiedDates, reservas, reservaDias } from "../drizzle/schema";
+import { calendarioExterno, sincronizaciones, occupiedDates, reservas, reservaDias, bookingCopias } from "../drizzle/schema";
 import { leerICal, nochesDeEventos, bloquesSeguidos, generarICal, urlBookingValida, urlEnmascarada } from "./ical";
 import { hoyEnMadrid } from "./whatsappUtil";
 import { avisarDueno } from "./avisosReserva";
@@ -70,12 +71,21 @@ export type EstadoSincronizacion = {
   ultimaSync: string | null;
   ultimoError: string | null;
   dias: number | null;
+  /** Días cerrados a mano que también tenía Booking: se abrirán solos si Booking los libera. */
+  copias: string[];
 };
 
 export async function estadoSincronizacion(): Promise<EstadoSincronizacion> {
   const fila = await filaSincronizacion();
   const url = urlBooking(fila);
   const clave = await claveExport();
+  const db = await getDb();
+  const hoy = hoyEnMadrid().iso;
+  const copias = db
+    ? (await db.select({ fecha: bookingCopias.fecha }).from(bookingCopias).where(gte(bookingCopias.fecha, hoy)).catch(() => []))
+        .map((c) => c.fecha)
+        .sort()
+    : [];
   return {
     conectado: !!url,
     urlBooking: url ? urlEnmascarada(url) : null,
@@ -83,7 +93,16 @@ export async function estadoSincronizacion(): Promise<EstadoSincronizacion> {
     ultimaSync: fila?.ultimaSyncAt ? new Date(fila.ultimaSyncAt).toISOString() : null,
     ultimoError: fila?.ultimoError ?? null,
     dias: fila?.dias ?? null,
+    copias,
   };
+}
+
+/** El dueño se queda como cierres propios los días que también tenía Booking. */
+export async function mantenerCopiasCerradas(): Promise<number> {
+  const db = await getDb();
+  if (!db) return 0;
+  const r = await db.delete(bookingCopias);
+  return (r[0] as any)?.affectedRows ?? 0;
 }
 
 /** Guarda (o quita, con null) la dirección del calendario de Booking y sincroniza al momento. */
@@ -94,25 +113,43 @@ export async function guardarUrlBooking(url: string | null): Promise<{ ok: boole
     return { ok: false, error: "Pega la dirección «Exportar calendario» de Booking (empieza por https://…booking.com/)." };
   }
   // Si hay una lectura en marcha (con la dirección anterior), se espera a que acabe.
-  if (enCurso) await enCurso.catch(() => undefined);
-  await filaSincronizacion();
-  await db.update(sincronizaciones).set({ url: url?.trim() ?? null, ultimoError: null }).where(eq(sincronizaciones.id, ID));
+  await esperarLectura();
+  const anterior = urlBooking(await filaSincronizacion());
+  const nueva = url?.trim() ?? null;
+  await db
+    .update(sincronizaciones)
+    .set({ url: nueva, ultimoError: null, caidaHuella: null })
+    .where(eq(sincronizaciones.id, ID));
   if (url === null) {
     // Sin Booking conectado, sus días dejan de cerrar la web.
     await db.delete(calendarioExterno).where(eq(calendarioExterno.origen, ID));
     await db.update(sincronizaciones).set({ dias: null, ultimaSyncAt: null }).where(eq(sincronizaciones.id, ID));
     return { ok: true };
   }
-  const r = await sincronizarBooking();
+  // Una lectura del cron pudo empezar mientras se guardaba: se espera y se lee ya
+  // con la dirección nueva. Si la dirección ha cambiado, lo que traiga se aplica
+  // directamente (no se compara con lo de la dirección anterior).
+  await esperarLectura();
+  const r = await lanzar({ direccionNueva: anterior !== nueva });
   return r.ok ? { ok: true } : { ok: false, error: r.error };
 }
 
-let enCurso: Promise<{ ok: boolean; dias?: number; error?: string }> | null = null;
+type Resultado = { ok: boolean; dias?: number; error?: string; aviso?: string };
+let enCurso: Promise<Resultado> | null = null;
+
+/** Espera a que no haya ninguna lectura en marcha. */
+async function esperarLectura() {
+  for (let l = enCurso; l; l = enCurso) await l.catch(() => undefined);
+}
+
+function lanzar(opciones: { direccionNueva?: boolean } = {}): Promise<Resultado> {
+  enCurso = sincronizar(opciones).finally(() => (enCurso = null));
+  return enCurso;
+}
 
 /** Lee el calendario de Booking y deja sus noches ocupadas en la web. */
-export function sincronizarBooking(): Promise<{ ok: boolean; dias?: number; error?: string }> {
-  if (!enCurso) enCurso = sincronizar().finally(() => (enCurso = null));
-  return enCurso;
+export function sincronizarBooking(): Promise<Resultado> {
+  return enCurso ?? lanzar();
 }
 
 /** Lee la dirección siguiendo como mucho 3 redirecciones, todas dentro de booking.com, y con tamaño máximo. */
@@ -126,12 +163,16 @@ async function descargar(url: string): Promise<string> {
       signal: AbortSignal.timeout(TIEMPO_LECTURA_MS),
     });
     if (res.status >= 300 && res.status < 400) {
+      await res.body?.cancel().catch(() => undefined);
       const destino = res.headers.get("location");
       if (!destino) throw new Error(`Booking respondió ${res.status} sin dirección`);
       actual = new URL(destino, actual).toString();
       continue;
     }
-    if (!res.ok) throw new Error(`Booking respondió ${res.status}`);
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => undefined);
+      throw new Error(`Booking respondió ${res.status}`);
+    }
     if (!res.body) return await res.text();
     const lector = res.body.getReader();
     const trozos: Uint8Array[] = [];
@@ -151,10 +192,9 @@ async function descargar(url: string): Promise<string> {
   throw new Error("Demasiadas redirecciones al leer Booking");
 }
 
-/** Lectura con muchas menos noches que la anterior: se aplica solo si la siguiente da lo mismo. */
-let caidaPendiente: string | null = null;
+class DireccionCambiada extends Error {}
 
-async function sincronizar(): Promise<{ ok: boolean; dias?: number; error?: string }> {
+async function sincronizar(opciones: { direccionNueva?: boolean }): Promise<Resultado> {
   const db = await getDb();
   if (!db) return { ok: false, error: "La base de datos no está disponible" };
   const fila = await filaSincronizacion();
@@ -167,52 +207,91 @@ async function sincronizar(): Promise<{ ok: boolean; dias?: number; error?: stri
     const hoy = hoyEnMadrid().iso;
     const desde = sumarDias(hoy, -1);
     const noches = nochesDeEventos(eventos, desde);
+    const futurasAhora = Array.from(noches.keys()).filter((f) => f >= hoy).sort();
+    const huella = createHash("sha256").update(futurasAhora.join(",")).digest("hex");
 
-    // Mientras se leía, ¿se ha cambiado o quitado la dirección? Entonces no se aplica.
-    const ahora = await db.select({ url: sincronizaciones.url }).from(sincronizaciones).where(eq(sincronizaciones.id, ID)).limit(1);
-    if ((ahora[0]?.url?.trim() || null) !== url) return { ok: false, error: "La dirección de Booking ha cambiado mientras se leía" };
-
-    // Si de pronto salen muchas menos noches (o ninguna), puede ser una respuesta rara
-    // de Booking: no se abren los días hasta que la lectura siguiente diga lo mismo.
-    const antes = await db
-      .select({ fecha: calendarioExterno.fecha })
-      .from(calendarioExterno)
-      .where(and(eq(calendarioExterno.origen, ID), gte(calendarioExterno.fecha, hoy)));
-    const futurasAhora = Array.from(noches.keys()).filter((f) => f >= hoy);
-    const huella = futurasAhora.sort().join(",");
-    if (antes.length >= 2 && futurasAhora.length < antes.length / 2 && caidaPendiente !== huella) {
-      caidaPendiente = huella;
-      const error = `Booking ha devuelto ${futurasAhora.length} noches ocupadas (antes ${antes.length}): se confirma en la próxima lectura antes de abrir días`;
-      await db.update(sincronizaciones).set({ ultimoIntentoAt: sql`NOW()` as any, ultimoError: error }).where(eq(sincronizaciones.id, ID));
-      return { ok: false, error };
-    }
-    caidaPendiente = null;
-
-    // Se rehace entero (si Booking cancela una reserva, su día se abre en la web).
+    let dudosa = false;
     await db.transaction(async (tx) => {
-      await tx.delete(calendarioExterno).where(eq(calendarioExterno.origen, ID));
+      // Mientras se leía, ¿se ha cambiado o quitado la dirección? Entonces no se aplica.
+      const ahora = await tx
+        .select({ url: sincronizaciones.url, caidaHuella: sincronizaciones.caidaHuella })
+        .from(sincronizaciones)
+        .where(eq(sincronizaciones.id, ID))
+        .limit(1)
+        .for("update");
+      if ((ahora[0]?.url?.trim() || null) !== url) throw new DireccionCambiada("La dirección de Booking ha cambiado mientras se leía");
+
+      // Si de pronto salen muchas menos noches (o ninguna), puede ser una respuesta rara
+      // de Booking: las noches nuevas se cierran ya, pero no se abre ningún día hasta
+      // que otra lectura diga lo mismo.
+      const antes = await tx
+        .select({ fecha: calendarioExterno.fecha })
+        .from(calendarioExterno)
+        .where(and(eq(calendarioExterno.origen, ID), gte(calendarioExterno.fecha, hoy)));
+      dudosa =
+        !opciones.direccionNueva &&
+        antes.length >= 2 &&
+        futurasAhora.length < antes.length / 2 &&
+        ahora[0]?.caidaHuella !== huella;
+
       const filas = Array.from(noches.entries()).map(([fecha, resumen]) => ({
         fecha,
         origen: ID,
         resumen: resumen ? resumen.slice(0, 200) : null,
       }));
+      if (dudosa) {
+        for (let i = 0; i < filas.length; i += 200) {
+          await tx
+            .insert(calendarioExterno)
+            .values(filas.slice(i, i + 200))
+            .onDuplicateKeyUpdate({ set: { fecha: sql`${calendarioExterno.fecha}` } });
+        }
+        const error = `Booking ha devuelto ${futurasAhora.length} noches ocupadas (antes ${antes.length}): las nuevas ya están cerradas; los días se abren cuando la próxima lectura lo confirme`;
+        await tx
+          .update(sincronizaciones)
+          .set({ caidaHuella: huella, ultimoIntentoAt: sql`NOW()` as any, ultimoError: error })
+          .where(eq(sincronizaciones.id, ID));
+        return;
+      }
+      // Se rehace entero (si Booking cancela una reserva, su día se abre en la web).
+      await tx.delete(calendarioExterno).where(eq(calendarioExterno.origen, ID));
       for (let i = 0; i < filas.length; i += 200) await tx.insert(calendarioExterno).values(filas.slice(i, i + 200));
+      await tx
+        .update(sincronizaciones)
+        .set({
+          ultimaSyncAt: sql`NOW()` as any,
+          ultimoIntentoAt: sql`NOW()` as any,
+          ultimoError: null,
+          dias: noches.size,
+          avisoErrorAt: null,
+          caidaHuella: null,
+        })
+        .where(eq(sincronizaciones.id, ID));
     });
 
-    // Primera lectura: los días que se habían copiado a mano de Booking pasan a
-    // llevarlos la sincronización (así se abren solos si Booking cancela).
-    if (primeraLectura) await quitarCopiasManuales(noches).catch((err) => console.error("[Booking] Limpieza de días copiados:", err));
+    if (dudosa) {
+      await avisarConflictos(noches, fila?.conflictosAvisados ?? "", false).catch((err) =>
+        console.error("[Booking] No se han podido revisar los conflictos:", err)
+      );
+      return {
+        ok: true,
+        dias: noches.size,
+        aviso: "Booking ha devuelto muchas menos noches que antes: las nuevas ya están cerradas y los días se abren en la próxima lectura si se confirma.",
+      };
+    }
 
-    await db
-      .update(sincronizaciones)
-      .set({ ultimaSyncAt: sql`NOW()` as any, ultimoIntentoAt: sql`NOW()` as any, ultimoError: null, dias: noches.size, avisoErrorAt: null })
-      .where(eq(sincronizaciones.id, ID));
+    // Días cerrados a mano que también tenía Booking: se apuntan una sola vez (nunca
+    // se borran del panel) y desde entonces se abren cuando Booking los libera.
+    await revisarCopiasManuales(noches, fila).catch((err) => console.error("[Booking] Días copiados de Booking:", err));
+    await liberarCopiasQueBookingAbre(noches).catch((err) => console.error("[Booking] Días copiados de Booking:", err));
+
     await avisarConflictos(noches, fila?.conflictosAvisados ?? "", primeraLectura).catch((err) =>
       console.error("[Booking] No se han podido revisar los conflictos:", err)
     );
     return { ok: true, dias: noches.size };
   } catch (err: any) {
     const error = String(err?.message ?? err).slice(0, 480);
+    if (err instanceof DireccionCambiada) return { ok: false, error };
     console.error("[Booking] No se ha podido leer el calendario:", error);
     await db
       .update(sincronizaciones)
@@ -223,7 +302,7 @@ async function sincronizar(): Promise<{ ok: boolean; dias?: number; error?: stri
   }
 }
 
-/** Días de reservas pagadas en la web (no se tocan nunca al limpiar). */
+/** Días de reservas pagadas en la web (nunca cuentan como copia de Booking). */
 async function diasDeReservasPagadas(): Promise<Set<string>> {
   const db = await getDb();
   if (!db) return new Set();
@@ -235,19 +314,74 @@ async function diasDeReservasPagadas(): Promise<Set<string>> {
   return new Set(filas.map((f) => f.fecha));
 }
 
-/** Quita del panel los días cerrados a mano que ya trae Booking (salvo reservas de la web). */
-async function quitarCopiasManuales(noches: Map<string, string>) {
+/**
+ * La primera vez que se lee Booking (y nunca más, aunque se desconecte y se vuelva
+ * a conectar), los días cerrados a mano en el panel que Booking también tiene se
+ * apuntan como copias. No se hace si Booking ya ha pedido el calendario de la web:
+ * entonces Booking podría tener esos días precisamente porque se los mandó la web.
+ */
+async function revisarCopiasManuales(
+  noches: Map<string, string>,
+  fila: { copiasRevisadasAt: Date | null; exportPedidoAt: Date | null } | null
+) {
+  if (fila?.copiasRevisadasAt) return;
   const db = await getDb();
   if (!db) return;
-  const pagadas = await diasDeReservasPagadas();
-  const deBooking = Array.from(noches.entries())
-    .filter(([fecha, resumen]) => !esDeLaWeb(resumen) && !pagadas.has(fecha))
-    .map(([fecha]) => fecha);
-  if (!deBooking.length) return;
-  for (let i = 0; i < deBooking.length; i += 200) {
-    await db.delete(occupiedDates).where(inArray(occupiedDates.date, deBooking.slice(i, i + 200)));
+  if (!fila?.exportPedidoAt) {
+    const hoy = hoyEnMadrid().iso;
+    const pagadas = await diasDeReservasPagadas();
+    const candidatas = Array.from(noches.entries())
+      .filter(([fecha, resumen]) => fecha >= hoy && !esDeLaWeb(resumen) && !pagadas.has(fecha))
+      .map(([fecha]) => fecha);
+    const cerradas: string[] = [];
+    for (let i = 0; i < candidatas.length; i += 200) {
+      const filas = await db
+        .select({ fecha: occupiedDates.date })
+        .from(occupiedDates)
+        .where(inArray(occupiedDates.date, candidatas.slice(i, i + 200)));
+      cerradas.push(...filas.map((f) => f.fecha));
+    }
+    for (let i = 0; i < cerradas.length; i += 200) {
+      await db
+        .insert(bookingCopias)
+        .values(cerradas.slice(i, i + 200).map((fecha) => ({ fecha })))
+        .onDuplicateKeyUpdate({ set: { fecha: sql`${bookingCopias.fecha}` } });
+    }
+    console.log(
+      `[Booking] Días cerrados a mano que también tiene Booking (${cerradas.length}): ${cerradas.sort().join(", ") || "ninguno"}`
+    );
+  } else {
+    console.log("[Booking] Booking ya leía el calendario de la web: no se apunta ningún día como copia");
   }
-  console.log(`[Booking] Primera lectura: ${deBooking.length} día(s) copiados a mano pasan a la sincronización`);
+  await db.update(sincronizaciones).set({ copiasRevisadasAt: sql`NOW()` as any }).where(eq(sincronizaciones.id, ID));
+}
+
+/** Las copias que Booking ya no tiene se abren en la web (Booking ha liberado el día). */
+async function liberarCopiasQueBookingAbre(noches: Map<string, string>) {
+  const db = await getDb();
+  if (!db) return;
+  const copias = (await db.select({ fecha: bookingCopias.fecha }).from(bookingCopias)).map((c) => c.fecha);
+  if (!copias.length) return;
+  const hoy = hoyEnMadrid().iso;
+  const cerradas = new Set(
+    (await db.select({ fecha: occupiedDates.date }).from(occupiedDates).where(inArray(occupiedDates.date, copias))).map(
+      (f) => f.fecha
+    )
+  );
+  const pagadas = await diasDeReservasPagadas();
+  const olvidar: string[] = [];
+  const abrir: string[] = [];
+  for (const fecha of copias) {
+    // Ya no está cerrado a mano, ya pasó o es de una reserva de la web: deja de ser copia.
+    if (!cerradas.has(fecha) || fecha < hoy || pagadas.has(fecha)) olvidar.push(fecha);
+    else if (!noches.has(fecha)) abrir.push(fecha);
+  }
+  if (abrir.length) {
+    await db.delete(occupiedDates).where(inArray(occupiedDates.date, abrir));
+    console.log(`[Booking] Booking ha liberado días copiados a mano; abiertos en la web: ${abrir.sort().join(", ")}`);
+  }
+  const fuera = olvidar.concat(abrir);
+  if (fuera.length) await db.delete(bookingCopias).where(inArray(bookingCopias.fecha, fuera));
 }
 
 /** Lo que Booking pudiera devolver de lo que le manda la web. */
@@ -257,8 +391,9 @@ function esDeLaWeb(resumen: string): boolean {
 
 /**
  * Booking tiene ocupado (reservado o cerrado) algún día de una reserva de la web
- * pagada o pagándose: se avisa una vez por día. En la primera lectura no se avisa
- * (lo normal es que el dueño ya los hubiera cerrado a mano en Booking).
+ * pagada o pagándose: se avisa una vez por día. En la primera lectura solo se
+ * avisa de las reservas ya pagadas (si una que se está pagando llega a pagarse,
+ * el propio cobro detecta el choque y la marca en conflicto).
  */
 async function avisarConflictos(noches: Map<string, string>, yaAvisadas: string, primeraLectura: boolean) {
   const hoy = hoyEnMadrid().iso;
@@ -285,9 +420,10 @@ async function avisarConflictos(noches: Map<string, string>, yaAvisadas: string,
     const todas = Array.from(new Set([...Array.from(avisadas), ...nuevos.map((c) => c.fecha)])).filter((f) => f >= hoy);
     await db.update(sincronizaciones).set({ conflictosAvisados: todas.join(",") }).where(eq(sincronizaciones.id, ID));
   };
-  if (primeraLectura) return guardar();
+  const aAvisar = primeraLectura ? nuevos.filter((c) => c.estado === "pagada" || c.estado === "conflicto") : nuevos;
+  if (!aAvisar.length) return guardar();
   const porReserva = new Map<number, { nombre: string; estado: string; fechas: string[] }>();
-  for (const c of nuevos) {
+  for (const c of aAvisar) {
     const r = porReserva.get(c.reservaId) ?? { nombre: c.nombre ?? "?", estado: c.estado ?? "?", fechas: [] };
     r.fechas.push(c.fecha);
     porReserva.set(c.reservaId, r);
@@ -329,14 +465,23 @@ export async function calendarioParaBooking(clave: string): Promise<string | nul
 
   const db = await getDb();
   if (!db) return null;
+  // Se apunta que Booking ya lee la web (desde entonces, Booking puede tener días
+  // por habérselos mandado la web: ya no se toman como copias hechas a mano).
+  await db
+    .update(sincronizaciones)
+    .set({ exportPedidoAt: sql`NOW()` as any })
+    .where(eq(sincronizaciones.id, ID))
+    .catch(() => undefined);
   const desde = sumarDias(hoyEnMadrid().iso, -1);
-  const [pagadas, manuales] = await Promise.all([
+  const [pagadas, manuales, copias] = await Promise.all([
     db
       .select({ id: reservas.id, entrada: reservas.entrada, salida: reservas.salida })
       .from(reservas)
       .where(and(inArray(reservas.estado, ["pagada", "conflicto"]), gte(reservas.salida, desde))),
     db.select({ fecha: occupiedDates.date }).from(occupiedDates).where(gte(occupiedDates.date, desde)),
+    db.select({ fecha: bookingCopias.fecha }).from(bookingCopias),
   ]);
+  const copiasDeBooking = new Set(copias.map((c) => c.fecha));
   const bloques: Array<{ primero: string; ultimo: string; uid: string; resumen: string }> = [];
   const enReservas = new Set<string>();
   for (const r of pagadas) {
@@ -345,9 +490,9 @@ export async function calendarioParaBooking(clave: string): Promise<string | nul
     bloques.push({ primero: r.entrada, ultimo, uid: `reserva-${r.id}@villacampito.com`, resumen: "Reservado (web)" });
     for (let f = r.entrada; f <= ultimo; f = sumarDias(f, 1)) enReservas.add(f);
   }
-  // Días cerrados a mano en el panel (los que venían de Booking se quitaron en la
-  // primera lectura; los que se cierran después son de la web).
-  const cerrados = manuales.map((r) => r.fecha).filter((f) => !enReservas.has(f));
+  // Días cerrados a mano en el panel, salvo los que eran copia de lo que ya tenía
+  // Booking (si se mandaran, Booking los tendría cerrados aunque cancele su reserva).
+  const cerrados = manuales.map((r) => r.fecha).filter((f) => !enReservas.has(f) && !copiasDeBooking.has(f));
   for (const [primero, ultimo] of bloquesSeguidos(cerrados)) {
     bloques.push({ primero, ultimo, uid: `cerrado-${primero}@villacampito.com`, resumen: "Cerrado (web)" });
   }

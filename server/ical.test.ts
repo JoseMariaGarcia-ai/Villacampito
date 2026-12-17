@@ -58,6 +58,22 @@ describe("iCal de Booking", () => {
     // El cierre de 2025 a 2028 cuenta desde hoy, no se queda en las primeras 400 noches.
     expect(nochesDeEventos([ev[1]], "2027-06-01").has("2027-06-01")).toBe(true);
   });
+  it("una fecha de fin que no se entiende o anterior al inicio es un error (no abre días)", () => {
+    const ev = (dtend: string) =>
+      `BEGIN:VCALENDAR\nBEGIN:VEVENT\nDTSTART:20270110\n${dtend}\nEND:VEVENT\nEND:VCALENDAR`;
+    expect(() => leerICal(ev("DTEND;VALUE=DATE:2027-01-20"))).toThrow();
+    expect(() => leerICal(ev("DTEND:20270105"))).toThrow();
+    // Fin igual al inicio: una noche (cierra, no abre).
+    expect(leerICal(ev("DTEND:20270110"))[0]).toMatchObject({ inicio: "2027-01-10", fin: "2027-01-11" });
+  });
+  it("las propiedades de una alarma no son del evento", () => {
+    const t = [
+      "BEGIN:VCALENDAR", "BEGIN:VEVENT", "DTSTART;VALUE=DATE:20270110", "DURATION:P5D",
+      "BEGIN:VALARM", "TRIGGER:-PT15M", "DURATION:PT15M", "END:VALARM",
+      "END:VEVENT", "END:VCALENDAR",
+    ].join("\n");
+    expect(leerICal(t)[0]).toMatchObject({ inicio: "2027-01-10", fin: "2027-01-15" });
+  });
   it("ignora noches pasadas", () => {
     expect(nochesDeEventos(leerICal(BOOKING), "2027-04-30").size).toBe(2);
   });
