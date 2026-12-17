@@ -1,14 +1,15 @@
 /*
  * FormularioReserva — Villa Campito
- * Datos mínimos (nombre y teléfono), aceptación de las normas y pago con Stripe.
+ * Nombre, teléfono, correo y personas (máx. 8), aceptación de las normas y pago con Stripe.
  * Si el pago online aún no está activo, la reserva se envía por WhatsApp.
  */
 
 import { useState } from "react";
-import { Loader2, Lock, Clock, Phone, MessageCircle } from "lucide-react";
+import { Loader2, Lock, Clock, Phone, MessageCircle, Mail } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { trpc } from "@/lib/trpc";
 import { euros, fechaLarga, HORA_ENTRADA, HORA_SALIDA, type Cotizacion } from "@shared/tarifas";
+import { CAPACIDAD_PERSONAS, TEXTO_INSTRUCCIONES } from "@shared/normas";
 import { enlaceWhatsappReserva } from "./whatsappReserva";
 
 type Props = {
@@ -53,6 +54,8 @@ export default function FormularioReserva({ abierto, onCerrar, cotizacion, pagoO
     setError("");
     if (nombre.trim().length < 2) return setError("Escribe tu nombre.");
     if (telefono.replace(/\D/g, "").length < 9) return setError("Escribe tu teléfono.");
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) return setError("Escribe tu correo: te mandaremos ahí la confirmación.");
+    if (!personas) return setError("Elige cuántas personas sois.");
     if (!acepta) return setError("Marca la casilla de las normas para continuar.");
 
     if (!pagoOnline) {
@@ -68,7 +71,7 @@ export default function FormularioReserva({ abierto, onCerrar, cotizacion, pagoO
       nombre: nombre.trim(),
       telefono: telefono.trim(),
       email: email.trim(),
-      personas: personas ? Number(personas) : undefined,
+      personas: Number(personas),
       aceptaNormas: true,
       importeVisto: cotizacion.importe,
     });
@@ -120,26 +123,45 @@ export default function FormularioReserva({ abierto, onCerrar, cotizacion, pagoO
               maxLength={40}
             />
           </div>
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label htmlFor="reserva-email" className={ETIQUETA}>Correo</label>
-              <input id="reserva-email" className={CAMPO} value={email} onChange={(e) => setEmail(e.target.value)} type="email" autoComplete="email" placeholder="Opcional" maxLength={200} />
-            </div>
-            <div>
-              <label htmlFor="reserva-personas" className={ETIQUETA}>Personas</label>
-              <select id="reserva-personas" className={CAMPO} value={personas} onChange={(e) => setPersonas(e.target.value)}>
-                <option value="">Opcional</option>
-                {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
-                  <option key={n} value={n}>{n}</option>
-                ))}
-              </select>
-            </div>
+          <div>
+            <label htmlFor="reserva-email" className={ETIQUETA}>Correo *</label>
+            <input
+              id="reserva-email"
+              className={CAMPO}
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              type="email"
+              inputMode="email"
+              autoComplete="email"
+              placeholder="tucorreo@ejemplo.com"
+              maxLength={200}
+            />
+          </div>
+          <div>
+            <label htmlFor="reserva-personas" className={ETIQUETA}>Número de personas *</label>
+            <select id="reserva-personas" className={CAMPO} value={personas} onChange={(e) => setPersonas(e.target.value)}>
+              <option value="">Elige (máximo {CAPACIDAD_PERSONAS})</option>
+              {Array.from({ length: CAPACIDAD_PERSONAS }, (_, i) => i + 1).map((n) => (
+                <option key={n} value={n}>
+                  {n} {n === 1 ? "persona" : "personas"}
+                </option>
+              ))}
+            </select>
+            <p className="mt-1 text-xs text-[oklch(0.55_0.01_250)]">
+              La villa es para {CAPACIDAD_PERSONAS} personas como máximo.
+            </p>
           </div>
 
-          <p className="flex items-start gap-2 text-sm text-[oklch(0.4_0.01_250)]">
-            <Phone className="w-4 h-4 mt-0.5 shrink-0 text-[oklch(0.72_0.15_60)]" />
-            El día antes de tu llegada te llamaremos o te escribiremos por WhatsApp con las instrucciones de entrada.
-          </p>
+          <div className="space-y-2 text-sm text-[oklch(0.4_0.01_250)] bg-[oklch(0.97_0.005_80)] p-3">
+            <p className="flex items-start gap-2">
+              <Mail className="w-4 h-4 mt-0.5 shrink-0 text-[oklch(0.72_0.15_60)]" />
+              Al reservar te llegará la confirmación (tu vale de reserva) por WhatsApp y por correo.
+            </p>
+            <p className="flex items-start gap-2">
+              <Phone className="w-4 h-4 mt-0.5 shrink-0 text-[oklch(0.72_0.15_60)]" />
+              {TEXTO_INSTRUCCIONES}
+            </p>
+          </div>
 
           <label className="flex items-start gap-3 p-3 border border-[oklch(0.9_0.005_250)] cursor-pointer">
             <input type="checkbox" checked={acepta} onChange={(e) => setAcepta(e.target.checked)} className="mt-1 w-5 h-5 shrink-0 accent-[oklch(0.72_0.15_60)]" />

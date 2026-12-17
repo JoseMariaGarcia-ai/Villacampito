@@ -7,7 +7,7 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight, CalendarCheck, MessageCircle } from "lucide-react";
 import {
   EXT_PANORAMICA,
   EXT_VISTA_GENERAL,
@@ -133,17 +133,27 @@ export default function HeroSection() {
           <p className="text-white/85 text-lg sm:text-xl leading-relaxed mb-10 max-w-lg mx-auto">
             Un refugio exclusivo con piscina, jacuzzi, barbacoa y todas las comodidades para unas vacaciones inolvidables en la costa gaditana.
           </p>
-          <div className="flex flex-wrap gap-4 justify-center">
+          <div className="flex flex-col sm:flex-row gap-3 sm:gap-4 justify-center items-stretch sm:items-center">
+            <a
+              href="#reservar"
+              onClick={(e) => {
+                e.preventDefault();
+                document.getElementById("reservar")?.scrollIntoView({ behavior: "smooth" });
+              }}
+              className="inline-flex items-center justify-center gap-2 px-8 py-4 bg-[oklch(0.72_0.15_60)] text-white font-heading font-bold text-base uppercase tracking-wide hover:bg-[oklch(0.66_0.15_60)] transition-colors duration-300 shadow-[0_6px_20px_rgba(224,162,59,0.45)]"
+            >
+              <CalendarCheck className="w-5 h-5" />
+              Reservar ahora
+            </a>
             <a
               href="https://wa.me/34640723374?text=Hola%2C%20me%20gustar%C3%ADa%20obtener%20informaci%C3%B3n%20sobre%20Villa%20Campito%20y%20disponibilidad.%20%C2%A1Gracias!"
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-2 px-8 py-4 bg-[#25D366] text-white font-heading font-semibold text-sm uppercase tracking-wide hover:bg-[#20BD5A] transition-colors duration-300 shadow-[0_4px_16px_rgba(37,211,102,0.3)]"
+              className="inline-flex items-center justify-center gap-2 px-6 py-3.5 bg-white/10 backdrop-blur border border-white/50 text-white font-heading font-semibold text-sm uppercase tracking-wide hover:bg-white/20 transition-colors duration-300"
             >
-              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="currentColor" className="w-5 h-5"><path d="M16.004 0h-.008C7.174 0 0 7.176 0 16.004c0 3.5 1.128 6.744 3.046 9.378L1.054 31.29l6.118-1.958A15.914 15.914 0 0016.004 32C24.826 32 32 24.826 32 16.004 32 7.176 24.826 0 16.004 0zm9.31 22.606c-.39 1.1-1.932 2.014-3.168 2.282-.846.18-1.95.324-5.668-1.218-4.762-1.972-7.824-6.81-8.062-7.126-.228-.316-1.916-2.55-1.916-4.864 0-2.314 1.214-3.452 1.644-3.924.39-.428 1.028-.624 1.638-.624.198 0 .376.01.536.018.47.02.706.048 1.016.788.39.928 1.338 3.264 1.454 3.502.118.238.236.558.076.876-.15.326-.282.528-.52.808-.238.28-.5.624-.714.838-.238.238-.486.496-.208.968.278.47 1.236 2.038 2.654 3.302 1.822 1.624 3.358 2.126 3.836 2.362.478.238.756.198 1.034-.118.278-.316 1.196-1.392 1.514-1.87.316-.478.634-.396 1.072-.238.438.158 2.772 1.308 3.248 1.546.478.238.796.356.914.554.118.198.118 1.148-.272 2.248z"/></svg>
-              Reservar por WhatsApp
+              <MessageCircle className="w-5 h-5" />
+              Consultar por WhatsApp
             </a>
-
           </div>
         </motion.div>
 

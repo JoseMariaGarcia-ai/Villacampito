@@ -13,12 +13,13 @@ import {
   etiquetaDia,
   diaSemana,
   sumarDias,
-  temporadaDe,
+  minimoDelDia,
   fechaLarga,
   miles,
   euros,
   HORA_ENTRADA,
   HORA_SALIDA,
+  type AjusteDia,
   type Cotizacion,
 } from "@shared/tarifas";
 import FormularioReserva from "./FormularioReserva";
@@ -43,20 +44,18 @@ function celdasMes(anio: number, mes: number): Array<string | null> {
 }
 
 /**
- * Al tocar el primer día se propone ya la estancia mínima: en agosto la semana
- * entera (si es lunes) y en temporada alta el fin de semana de 2 días.
+ * Al tocar el primer día se propone ya la estancia mínima: la semana entera en
+ * agosto (si es lunes), el fin de semana de 2 días en temporada alta o el mínimo
+ * que haya puesto el dueño a ese día.
  */
-function finPropuesto(dia: string): string {
-  const t = temporadaDe(dia);
-  if (!t) return dia;
+function finPropuesto(dia: string, especiales: ReadonlySet<string>, ajustes: ReadonlyMap<string, AjusteDia>): string {
+  const minimo = minimoDelDia(dia, especiales, ajustes);
+  if (minimo <= 1) return dia;
+  // La semana de agosto solo si se empieza en lunes; el fin de semana solo desde viernes o sábado.
   const ds = diaSemana(dia);
-  if (t.precios.soloSemanas && ds === 1) return sumarDias(dia, 6);
-  const finde = ds === 5 || ds === 6 || ds === 0;
-  const suelto = ds === 5 ? t.precios.viernes : ds === 6 ? t.precios.sabado : ds === 0 ? t.precios.domingo : null;
-  if (finde && suelto == null && t.precios.finde2 != null) {
-    if (ds === 5 || ds === 6) return sumarDias(dia, 1);
-  }
-  return dia;
+  if (minimo === 7 && ds !== 1 && !ajustes.get(dia)?.minimo) return dia;
+  if (minimo === 2 && ds === 0 && !ajustes.get(dia)?.minimo) return dia;
+  return sumarDias(dia, minimo - 1);
 }
 
 export default function CalendarioReservas() {
@@ -74,12 +73,16 @@ export default function CalendarioReservas() {
 
   const ocupados = useMemo(() => new Set(data?.ocupados ?? []), [data]);
   const especiales = useMemo(() => new Set(data?.especiales ?? []), [data]);
+  const ajustes = useMemo(
+    () => new Map<string, AjusteDia>((data?.ajustes ?? []).map((a) => [a.fecha, { precio: a.precio, minimo: a.minimo }])),
+    [data]
+  );
   const primerDia = data?.primerDiaReservable ?? "9999-12-31";
 
   const cotizacion: Cotizacion | null = useMemo(() => {
     if (!inicio || !fin || !data) return null;
-    return cotizar(inicio, fin, { ocupados, especiales, primerDiaReservable: primerDia });
-  }, [inicio, fin, data, ocupados, especiales, primerDia]);
+    return cotizar(inicio, fin, { ocupados, especiales, primerDiaReservable: primerDia, ajustes });
+  }, [inicio, fin, data, ocupados, especiales, primerDia, ajustes]);
 
   if (isLoading) {
     return (
@@ -106,7 +109,7 @@ export default function CalendarioReservas() {
   const tocarDia = (dia: string) => {
     if (!inicio || completo || dia < inicio) {
       setInicio(dia);
-      setFin(finPropuesto(dia));
+      setFin(finPropuesto(dia, especiales, ajustes));
       setCompleto(false);
       return;
     }
@@ -157,12 +160,12 @@ export default function CalendarioReservas() {
           const ocupado = ocupados.has(dia);
           const seleccionado = !!inicio && !!fin && dia >= inicio && dia <= fin;
           const extremo = dia === inicio || dia === fin;
-          const et = etiquetaDia(dia, especiales);
+          const et = etiquetaDia(dia, especiales, ajustes);
           const texto =
             pasado || ocupado
               ? ""
               : et.tipo === "precio"
-              ? `${miles(et.importe)}€`
+              ? `${miles(et.importe)}€${et.minimo ? ` ·${et.minimo}d` : ""}`
               : et.tipo === "minimo2"
               ? "mín 2"
               : et.tipo === "semana"
@@ -208,6 +211,7 @@ export default function CalendarioReservas() {
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 mt-4 pt-3 border-t border-[oklch(0.9_0.005_250)] text-[11px] text-[oklch(0.5_0.01_250)]">
         <span>Precio por día</span>
         <span>· mín 2: fin de semana de 2 días</span>
+        {ajustes.size > 0 && <span>· «·3d»: mínimo 3 días</span>}
         <span>· semana: de lunes a lunes</span>
         <span>· consulta: precio especial</span>
         <span className="text-red-500 line-through">ocupado</span>

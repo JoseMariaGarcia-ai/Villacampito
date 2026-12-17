@@ -1,7 +1,7 @@
 // Enlaces de WhatsApp con el mensaje ya escrito (al número de la villa).
 import { fechaLarga, euros, HORA_ENTRADA, HORA_SALIDA, type Cotizacion } from "@shared/tarifas";
-
-export const WHATSAPP_VILLA = "34640723374";
+import { WHATSAPP_VILLA } from "@shared/normas";
+export { WHATSAPP_VILLA };
 
 function fechaSinAnio(f: string) {
   return fechaLarga(f).replace(/ de \d{4}$/, "");

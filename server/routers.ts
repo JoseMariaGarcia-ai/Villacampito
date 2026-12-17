@@ -18,9 +18,13 @@ import {
   listarReservas,
   anularReservaPanel,
   reenviarAviso,
+  reenviarConfirmacionCliente,
   listarFechasEspeciales,
   marcarFechasEspeciales,
   quitarFechasEspeciales,
+  listarAjustes,
+  guardarAjustes,
+  quitarAjustes,
 } from "./reservas";
 
 /** Procedure that requires admin password in input */
@@ -228,8 +232,8 @@ export const appRouter = router({
           ultimoDia: fechaValida,
           nombre: z.string().trim().min(2, "Escribe tu nombre").max(200),
           telefono: z.string().trim().min(6, "Escribe tu teléfono").max(40),
-          email: z.union([z.string().trim().email("Correo no válido").max(200), z.literal("")]).optional(),
-          personas: z.number().int().min(1).max(15).optional(),
+          email: z.string().trim().email("Escribe un correo válido").max(200),
+          personas: z.number({ message: "Elige cuántas personas sois" }).int().min(1).max(8, "Máximo 8 personas"),
           aceptaNormas: z.boolean().refine((v) => v === true, "Tienes que aceptar las normas de la casa"),
           importeVisto: z.number().min(0).max(100_000),
         })
@@ -237,7 +241,7 @@ export const appRouter = router({
       .mutation(async ({ input, ctx }) => {
         limitarReservasPorIp(ctx.req.ip);
         return conErroresDeReserva(() =>
-          crearReservaYPago({ ...input, email: input.email || null, personas: input.personas ?? null })
+          crearReservaYPago({ ...input })
         );
       }),
 
@@ -271,6 +275,10 @@ export const appRouter = router({
       .mutation(({ input }) => conErroresDeReserva(() => reenviarAviso(input.id))),
 
     /** Panel: fechas con precio especial (se consultan, no se reservan online). */
+    reenviarConfirmacion: adminProcedure
+      .input(z.object({ id: z.number().int() }))
+      .mutation(({ input }) => conErroresDeReserva(() => reenviarConfirmacionCliente(input.id))),
+
     especiales: adminProcedure.query(async () => ({ fechas: await listarFechasEspeciales() })),
 
     marcarEspeciales: adminProcedure
@@ -278,6 +286,28 @@ export const appRouter = router({
       .mutation(async ({ input }) => {
         await marcarFechasEspeciales(input.fechas, input.motivo || null);
         return { ok: true, total: input.fechas.length };
+      }),
+
+    ajustes: adminProcedure.query(async () => ({ ajustes: await listarAjustes() })),
+
+    guardarAjustes: adminProcedure
+      .input(
+        z.object({
+          fechas: z.array(fechaValida).min(1).max(400),
+          precio: z.number().int().min(1).max(50_000).nullable(),
+          minimo: z.number().int().min(1).max(14).nullable(),
+        })
+      )
+      .mutation(async ({ input }) => {
+        await guardarAjustes(input.fechas, input.precio, input.minimo);
+        return { ok: true, total: input.fechas.length };
+      }),
+
+    quitarAjustes: adminProcedure
+      .input(z.object({ fechas: z.array(fechaValida).min(1).max(400) }))
+      .mutation(async ({ input }) => {
+        await quitarAjustes(input.fechas);
+        return { ok: true };
       }),
 
     quitarEspeciales: adminProcedure

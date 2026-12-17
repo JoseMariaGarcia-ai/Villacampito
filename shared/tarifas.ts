@@ -140,24 +140,54 @@ export function temporadaDe(f: string): Temporada | null {
 
 /* ── Precio que se enseña en cada día del calendario ── */
 
+/**
+ * Ajuste que el dueño pone a un día desde el panel.
+ * - precio: precio de ese día (euros). Manda sobre la tabla y los packs de fin de
+ *   semana, y hace reservable un día de precio especial.
+ * - minimo: días mínimos de la estancia que incluya ese día (1 = se alquila solo).
+ */
+export type AjusteDia = { precio: number | null; minimo: number | null };
+export type AjustesDias = ReadonlyMap<string, AjusteDia>;
+const SIN_AJUSTES: AjustesDias = new Map();
+
 export type EtiquetaDia =
-  | { tipo: "precio"; importe: number }
+  | { tipo: "precio"; importe: number; minimo?: number }
   | { tipo: "minimo2" } // fin de semana de 2 días como mínimo
   | { tipo: "semana"; importe: number } // solo semanas completas
   | { tipo: "consultar" }
   | { tipo: "sin_tarifa" };
 
-export function etiquetaDia(f: string, especiales: ReadonlySet<string>): EtiquetaDia {
+export function etiquetaDia(f: string, especiales: ReadonlySet<string>, ajustes: AjustesDias = SIN_AJUSTES): EtiquetaDia {
+  const a = ajustes.get(f);
+  const minimo = a?.minimo != null && a.minimo > 1 ? a.minimo : undefined;
+  if (a?.precio != null) return { tipo: "precio", importe: a.precio, minimo };
   if (especiales.has(f)) return { tipo: "consultar" };
   const t = temporadaDe(f);
   if (!t) return { tipo: "sin_tarifa" };
   const p = t.precios;
   if (p.soloSemanas) return p.semana != null ? { tipo: "semana", importe: p.semana } : { tipo: "consultar" };
   const ds = diaSemana(f);
-  const suelto = ds === 5 ? p.viernes : ds === 6 ? p.sabado : ds === 0 ? p.domingo : p.entreSemana;
-  if (suelto != null) return { tipo: "precio", importe: suelto };
-  if ((ds === 5 || ds === 6 || ds === 0) && p.finde2 != null) return { tipo: "minimo2" };
+  const suelto = precioSuelto(p, ds);
+  if (suelto != null) {
+    // Un mínimo puesto a mano manda; si no, el del fin de semana.
+    return { tipo: "precio", importe: suelto, minimo };
+  }
+  if ((ds === 5 || ds === 6 || ds === 0) && p.finde2 != null && a?.minimo !== 1) return { tipo: "minimo2" };
   return { tipo: "consultar" };
+}
+
+function precioSuelto(p: PreciosTemporada, ds: number): number | null {
+  return ds === 5 ? p.viernes : ds === 6 ? p.sabado : ds === 0 ? p.domingo : p.entreSemana;
+}
+
+/** Días mínimos de una estancia que empiece por `f` (para proponer la salida en el calendario). */
+export function minimoDelDia(f: string, especiales: ReadonlySet<string>, ajustes: AjustesDias = SIN_AJUSTES): number {
+  const a = ajustes.get(f);
+  if (a?.minimo != null) return a.minimo;
+  const e = etiquetaDia(f, especiales, ajustes);
+  if (e.tipo === "minimo2") return 2;
+  if (e.tipo === "semana") return 7;
+  return 1;
 }
 
 /* ── Precio de una estancia ── */
@@ -174,6 +204,8 @@ export type ContextoCotizacion = {
   especiales: ReadonlySet<string>;
   /** Primer día que se puede reservar online (normalmente mañana). */
   primerDiaReservable: string;
+  /** Precios y mínimos puestos a mano desde el panel. */
+  ajustes?: AjustesDias;
 };
 
 /**
@@ -185,6 +217,8 @@ export function cotizar(primero: string, ultimo: string, ctx: ContextoCotizacion
   const entrada = primero;
   const salida = sumarDias(ultimo, 1);
   const base = { dias, entrada, salida };
+  const ajustes = ctx.ajustes ?? SIN_AJUSTES;
+  const precioAMano = (d: string) => ajustes.get(d)?.precio ?? null;
 
   if (!esFechaValida(primero) || !esFechaValida(ultimo) || ultimo < primero) {
     return { tipo: "no_disponible", motivo: "Fechas no válidas.", ...base };
@@ -196,64 +230,86 @@ export function cotizar(primero: string, ultimo: string, ctx: ContextoCotizacion
   if (ocupado) {
     return { tipo: "no_disponible", motivo: `El ${fechaLarga(ocupado)} ya está ocupado.`, ...base };
   }
-  if (dias.some((d) => ctx.especiales.has(d))) {
+  const n = dias.length;
+  // Mínimo de días puesto a mano en algún día de la estancia.
+  for (const d of dias) {
+    const m = ajustes.get(d)?.minimo;
+    if (m != null && n < m) {
+      return {
+        tipo: "no_disponible",
+        motivo: `El ${fechaLarga(d).replace(/ de \d{4}$/, "")} se alquila con un mínimo de ${m} días.`,
+        ...base,
+      };
+    }
+  }
+  // Un día con precio puesto a mano se puede reservar aunque sea fecha especial.
+  if (dias.some((d) => ctx.especiales.has(d) && precioAMano(d) == null)) {
     return { tipo: "consultar", motivo: "Esas fechas tienen precio especial: escríbenos y te lo damos al momento.", ...base };
   }
-  const temporadas = new Set(dias.map((d) => temporadaDe(d)));
+  const ok = (importe: number, concepto: string): Cotizacion => ({ tipo: "precio", importe, concepto, ...base });
+  const conAjuste = dias.filter((d) => precioAMano(d) != null);
+  const sinAjuste = dias.filter((d) => precioAMano(d) == null);
+
+  // Todos los días con precio a mano: la suma.
+  if (sinAjuste.length === 0) {
+    const total = dias.reduce((acc, d) => acc + (precioAMano(d) ?? 0), 0);
+    return ok(total, n === 1 ? "Precio del día" : `${n} días`);
+  }
+  if (n > 7) {
+    return { tipo: "consultar", motivo: "Para estancias de más de una semana, escríbenos y te damos precio.", ...base };
+  }
+
+  const temporadas = new Set(sinAjuste.map((d) => temporadaDe(d)));
   if (temporadas.has(null)) {
     return { tipo: "consultar", motivo: "Aún no hay tarifas publicadas para esas fechas: escríbenos y te damos precio.", ...base };
   }
   if (temporadas.size > 1) {
     return { tipo: "consultar", motivo: "Tu estancia cambia de temporada: escríbenos y te damos el precio.", ...base };
   }
-  const t = temporadaDe(primero)!;
-  const p = t.precios;
-  const n = dias.length;
+  const p = temporadaDe(sinAjuste[0])!.precios;
   const ds = diaSemana(primero);
-  const ok = (importe: number, concepto: string): Cotizacion => ({ tipo: "precio", importe, concepto, ...base });
 
-  // Semana completa de lunes a lunes.
-  if (n === 7 && ds === 1 && p.semana != null) return ok(p.semana, "Semana (lunes a lunes)");
+  // Semana completa de lunes a lunes (sin días con precio a mano).
+  if (n === 7 && ds === 1 && p.semana != null && conAjuste.length === 0) return ok(p.semana, "Semana (lunes a lunes)");
   if (p.soloSemanas) {
     return {
       tipo: "consultar",
-      motivo:
-        n > 7 && n % 7 === 0 && ds === 1
-          ? "Para quincenas o más de una semana, escríbenos y te damos precio."
-          : "En agosto solo se alquila por semanas completas, de lunes a lunes.",
+      motivo: "En agosto solo se alquila por semanas completas, de lunes a lunes.",
       ...base,
     };
   }
 
-  if (n > 7) {
-    return {
-      tipo: "consultar",
-      motivo: "Para estancias de más de una semana, escríbenos y te damos precio.",
-      ...base,
-    };
-  }
-
-  // Hasta 7 días: cada día a su precio y el fin de semana con su precio de
-  // pack (viernes a domingo, viernes y sábado, o sábado y domingo).
+  // Cada día a su precio y el fin de semana con su precio de pack (viernes a
+  // domingo, viernes y sábado, o sábado y domingo), salvo que alguno de esos
+  // días tenga precio a mano.
+  const libreDePrecioAMano = (desde: number, cuantos: number) =>
+    dias.slice(desde, desde + cuantos).every((d) => precioAMano(d) == null);
   let total = 0;
   let packs = 0;
   for (let i = 0; i < n; ) {
-    const dsi = diaSemana(dias[i]);
-    if (dsi === 5 && i + 2 < n && p.finde3 != null) {
+    const d = dias[i];
+    const dsi = diaSemana(d);
+    const aMano = precioAMano(d);
+    if (aMano != null) {
+      total += aMano;
+      i++;
+      continue;
+    }
+    if (dsi === 5 && i + 2 < n && p.finde3 != null && libreDePrecioAMano(i, 3)) {
       total += p.finde3;
       packs++;
       i += 3;
       continue;
     }
-    if ((dsi === 5 || dsi === 6) && i + 1 < n && p.finde2 != null) {
+    if ((dsi === 5 || dsi === 6) && i + 1 < n && p.finde2 != null && libreDePrecioAMano(i, 2)) {
       total += p.finde2;
       packs++;
       i += 2;
       continue;
     }
-    const suelto = dsi === 5 ? p.viernes : dsi === 6 ? p.sabado : dsi === 0 ? p.domingo : p.entreSemana;
+    const suelto = precioSuelto(p, dsi);
     if (suelto == null) {
-      if (n === 1 && p.finde2 != null) {
+      if (n === 1 && p.finde2 != null && ajustes.get(d)?.minimo !== 1) {
         return { tipo: "no_disponible", motivo: "En estas fechas el fin de semana es de 2 días como mínimo.", ...base };
       }
       return {
@@ -268,7 +324,8 @@ export function cotizar(primero: string, ultimo: string, ctx: ContextoCotizacion
     total += suelto;
     i++;
   }
-  if (p.semana != null && total > p.semana) total = p.semana;
+  // Nunca más que la semana (si no hay precios a mano por medio).
+  if (p.semana != null && total > p.semana && conAjuste.length === 0) total = p.semana;
 
   let concepto: string;
   if (n === 1) {

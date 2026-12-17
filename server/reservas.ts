@@ -13,11 +13,11 @@
 import { randomBytes } from "crypto";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { getDb, createClientIfNotExists } from "./db";
-import { reservas, reservaDias, fechasEspeciales, occupiedDates, type Reserva } from "../drizzle/schema";
-import { cotizar, diasEntre, sumarDias, fechaCorta, FECHAS_ESPECIALES_INICIALES, type Cotizacion } from "../shared/tarifas";
+import { reservas, reservaDias, fechasEspeciales, diaAjustes, occupiedDates, type Reserva } from "../drizzle/schema";
+import { cotizar, diasEntre, sumarDias, fechaCorta, FECHAS_ESPECIALES_INICIALES, type AjusteDia, type Cotizacion } from "../shared/tarifas";
 import { hoyEnMadrid, normalizarTelefono } from "./whatsappUtil";
 import { stripeConfigurado, crearSesionCheckout, leerSesionCheckout, type SesionCheckout } from "./stripe";
-import { avisarReservaPagada, enviarCorreoAviso, lineasAviso } from "./avisosReserva";
+import { avisarReservaPagada, enviarCorreoAviso, lineasAviso, confirmarAlCliente, localizador } from "./avisosReserva";
 
 /** Minutos que se apartan los días mientras se paga (la sesión de Stripe dura 30). */
 const APARTADO_MIN = 35;
@@ -85,6 +85,40 @@ export async function quitarFechasEspeciales(fechas: string[]) {
   await db.delete(fechasEspeciales).where(inArray(fechasEspeciales.fecha, fechas));
 }
 
+/* ── Precio y mínimo de días puestos a mano ── */
+
+export type AjusteGuardado = { fecha: string } & AjusteDia;
+
+export async function listarAjustes(desde?: string): Promise<AjusteGuardado[]> {
+  const db = await getDb();
+  if (!db) return [];
+  const filas = await db.select().from(diaAjustes).orderBy(diaAjustes.fecha);
+  return filas
+    .filter((f) => !desde || f.fecha >= desde)
+    .map((f) => ({ fecha: f.fecha, precio: f.precio ?? null, minimo: f.minimo ?? null }));
+}
+
+export async function guardarAjustes(fechas: string[], precio: number | null, minimo: number | null) {
+  const db = await dbObligatoria();
+  if (precio == null && minimo == null) {
+    await quitarAjustes(fechas);
+    return;
+  }
+  for (const fecha of fechas) {
+    await db.insert(diaAjustes).values({ fecha, precio, minimo }).onDuplicateKeyUpdate({ set: { precio, minimo } });
+  }
+}
+
+export async function quitarAjustes(fechas: string[]) {
+  if (!fechas.length) return;
+  const db = await dbObligatoria();
+  await db.delete(diaAjustes).where(inArray(diaAjustes.fecha, fechas));
+}
+
+function mapaAjustes(lista: AjusteGuardado[]): Map<string, AjusteDia> {
+  return new Map(lista.map((a) => [a.fecha, { precio: a.precio, minimo: a.minimo }]));
+}
+
 /* ── Disponibilidad ── */
 
 /** Días que no se pueden reservar: marcados a mano, reservas pagadas y días apartados. */
@@ -102,21 +136,23 @@ export async function diasNoDisponibles(): Promise<Set<string>> {
 }
 
 export async function disponibilidad() {
-  const [ocupados, especiales] = await Promise.all([diasNoDisponibles(), listarFechasEspeciales()]);
   const desde = hoyEnMadrid().iso;
+  const [ocupados, especiales, ajustes] = await Promise.all([diasNoDisponibles(), listarFechasEspeciales(), listarAjustes(desde)]);
   return {
     ocupados: Array.from(ocupados).filter((f) => f >= desde).sort(),
     especiales: especiales.map((e) => e.fecha).filter((f) => f >= desde),
+    ajustes,
     primerDiaReservable: primerDiaReservable(),
     pagoOnline: stripeConfigurado(),
   };
 }
 
 export async function cotizarEnServidor(primero: string, ultimo: string): Promise<Cotizacion> {
-  const [ocupados, especiales] = await Promise.all([diasNoDisponibles(), listarFechasEspeciales()]);
+  const [ocupados, especiales, ajustes] = await Promise.all([diasNoDisponibles(), listarFechasEspeciales(), listarAjustes()]);
   return cotizar(primero, ultimo, {
     ocupados,
     especiales: new Set(especiales.map((e) => e.fecha)),
+    ajustes: mapaAjustes(ajustes),
     primerDiaReservable: primerDiaReservable(),
   });
 }
@@ -128,8 +164,8 @@ export type DatosReserva = {
   ultimoDia: string;
   nombre: string;
   telefono: string;
-  email?: string | null;
-  personas?: number | null;
+  email: string;
+  personas: number;
   aceptaNormas: boolean;
   /** Importe que vio el cliente, en euros: si no coincide con el real, se avisa. */
   importeVisto: number;
@@ -146,6 +182,11 @@ export async function crearReservaYPago(d: DatosReserva): Promise<{ url: string;
   if (!telefono) throw new ErrorReserva("BAD_REQUEST", "Revisa el teléfono (ej.: 640 723 374).");
   const nombre = d.nombre.trim();
   if (!nombre) throw new ErrorReserva("BAD_REQUEST", "Escribe tu nombre.");
+  const email = d.email.trim();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new ErrorReserva("BAD_REQUEST", "Escribe un correo válido.");
+  if (!Number.isInteger(d.personas) || d.personas < 1 || d.personas > 8) {
+    throw new ErrorReserva("BAD_REQUEST", "Elige cuántas personas sois (máximo 8).");
+  }
 
   const { reserva, cot } = await enExclusiva(async () => {
     const db = await dbObligatoria();
@@ -160,8 +201,8 @@ export async function crearReservaYPago(d: DatosReserva): Promise<{ url: string;
       codigo,
       nombre,
       telefono,
-      email: d.email?.trim() || null,
-      personas: d.personas ?? null,
+      email,
+      personas: d.personas,
       entrada: cot.entrada,
       salida: cot.salida,
       dias: cot.dias.length,
@@ -289,6 +330,59 @@ async function avisarUnaVez(r: Reserva, conflicto: boolean) {
     : undefined;
   const { correo, whatsapp } = await avisarReservaPagada(r, extra);
   console.log(`[Reservas] Reserva ${r.id} ${conflicto ? "en CONFLICTO" : "pagada"}: aviso correo=${correo} whatsapp=${whatsapp}`);
+  // Al cliente solo si la reserva es buena (en conflicto habla el dueño con él).
+  if (!conflicto) await confirmarClienteSiFalta(r);
+}
+
+/* ── Confirmación al cliente (vale), con reintento ── */
+
+const confirmandoCliente = new Set<number>();
+
+/** Manda al cliente lo que aún no se le haya mandado (WhatsApp y correo). */
+async function confirmarClienteSiFalta(r: Reserva, forzar = false): Promise<{ wa: boolean; email: boolean }> {
+  if (confirmandoCliente.has(r.id)) return { wa: !!r.confirmacionWaAt, email: !!r.confirmacionEmailAt };
+  confirmandoCliente.add(r.id);
+  try {
+    const ya = forzar ? { wa: false, email: false } : { wa: !!r.confirmacionWaAt, email: !!r.confirmacionEmailAt };
+    const res = await confirmarAlCliente(r, ya);
+    const db = await dbObligatoria();
+    const cambios: Partial<Reserva> = {};
+    if (res.wa && !ya.wa) cambios.confirmacionWaAt = new Date();
+    if (res.email && !ya.email) cambios.confirmacionEmailAt = new Date();
+    if (Object.keys(cambios).length) await db.update(reservas).set(cambios).where(eq(reservas.id, r.id));
+    console.log(`[Reservas] Confirmación al cliente ${localizador(r)}: whatsapp=${res.wa} correo=${res.email}`);
+    return res;
+  } finally {
+    confirmandoCliente.delete(r.id);
+  }
+}
+
+/** Reintenta las confirmaciones al cliente que no salieron (WhatsApp desconectado, Resend caído…). */
+async function reintentarConfirmacionesCliente() {
+  const db = await getDb();
+  if (!db) return;
+  const hayCorreo = !!process.env.RESEND_API_KEY?.trim();
+  const filas = await db
+    .select()
+    .from(reservas)
+    .where(
+      and(
+        eq(reservas.estado, "pagada"),
+        sql`${reservas.avisadaAt} IS NOT NULL`,
+        sql`${reservas.pagadaAt} > DATE_SUB(NOW(), INTERVAL 48 HOUR)`,
+        hayCorreo
+          ? sql`(${reservas.confirmacionWaAt} IS NULL OR (${reservas.email} IS NOT NULL AND ${reservas.confirmacionEmailAt} IS NULL))`
+          : sql`${reservas.confirmacionWaAt} IS NULL`
+      )
+    )
+    .limit(20);
+  for (const r of filas) {
+    try {
+      await confirmarClienteSiFalta(r);
+    } catch (err) {
+      console.error(`[Reservas] Reintento de confirmación ${r.id}:`, err);
+    }
+  }
 }
 
 /** Aviso de Stripe de pago caducado: se liberan los días. */
@@ -325,18 +419,36 @@ export async function repasarReservasPendientes() {
       console.error(`[Reservas] Error repasando la reserva ${r.id}:`, err);
     }
   }
+  await reintentarConfirmacionesCliente();
+}
+
+function enmascararCorreo(e: string | null): string | null {
+  if (!e) return null;
+  const [u, d] = e.split("@");
+  if (!d) return null;
+  return `${u.slice(0, 2)}${"•".repeat(Math.max(1, Math.min(6, u.length - 2)))}@${d}`;
+}
+
+function enmascararTelefono(t: string): string {
+  const d = t.replace(/\D/g, "");
+  return `•••• ${d.slice(-3)}`;
 }
 
 /* ── Página de la reserva (vuelta de Stripe) ── */
 
 export type ReservaPublica = {
   estado: Reserva["estado"];
+  localizador: string;
   nombre: string;
+  nombrePila: string;
+  personas: number | null;
   entrada: string;
   salida: string;
   dias: number;
   importe: number;
   concepto: string;
+  correo: string | null;
+  telefono: string;
 };
 
 export async function estadoReservaPublica(codigo: string, sessionId?: string): Promise<ReservaPublica> {
@@ -357,7 +469,12 @@ export async function estadoReservaPublica(codigo: string, sessionId?: string): 
   }
   return {
     estado: r.estado,
-    nombre: r.nombre.split(/\s+/)[0],
+    localizador: localizador(r),
+    nombre: r.nombre,
+    nombrePila: r.nombre.trim().split(/\s+/)[0],
+    personas: r.personas ?? null,
+    correo: enmascararCorreo(r.email),
+    telefono: enmascararTelefono(r.telefono),
     entrada: r.entrada,
     salida: r.salida,
     dias: r.dias,
@@ -418,6 +535,16 @@ export async function reenviarAviso(id: number) {
   const r = filas[0];
   if (!r) throw new ErrorReserva("NOT_FOUND", "Reserva no encontrada");
   return avisarReservaPagada(r);
+}
+
+/** Vuelve a mandar al cliente su confirmación (vale) por WhatsApp y correo. */
+export async function reenviarConfirmacionCliente(id: number) {
+  const db = await dbObligatoria();
+  const filas = await db.select().from(reservas).where(eq(reservas.id, id)).limit(1);
+  const r = filas[0];
+  if (!r) throw new ErrorReserva("NOT_FOUND", "Reserva no encontrada");
+  if (r.estado !== "pagada") throw new ErrorReserva("BAD_REQUEST", "Solo se confirma al cliente una reserva pagada.");
+  return confirmarClienteSiFalta(r, true);
 }
 
 export { lineasAviso, enviarCorreoAviso };

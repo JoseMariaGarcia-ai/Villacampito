@@ -34,6 +34,13 @@ export const REEMPLAZOS_TARIFAS: Array<[string, string]> = [
     `14 Junio–1 Agosto (como 12 Junio–3 Agosto 2026; el fin de semana del sábado 31 de julio y domingo 1 de agosto se alquila como fin de semana de 2 días, 1.550€)`,
   ],
   [
+    `- El pago y la confirmación definitiva de la reserva se gestionan directamente con el propietario.`,
+    `- Reserva online en https://villacampito.com/#reservar: calendario con el precio de cada día, pago con tarjeta y confirmación (vale) por WhatsApp y correo. Nombre, teléfono, correo y número de personas (máximo 8) obligatorios.
+- La reserva es firme y, una vez reservada, no tiene devolución.
+- El día antes de la llegada se le llama o se le escribe por WhatsApp con las instrucciones de entrada.
+- También se puede reservar o consultar por WhatsApp; las fechas especiales siempre por WhatsApp.`,
+  ],
+  [
     `13–30 Septiembre (como 15–30 Septiembre 2026). Enero-Marzo, Abril, Agosto y Octubre-Diciembre son iguales que 2026.`,
     `13–30 Septiembre (como 16–30 Septiembre 2026). Enero-Marzo, Abril y Octubre-Diciembre son iguales que 2026. Agosto 2027: solo semanas completas de lunes a lunes desde el lunes 2 de agosto, 3.500€.`,
   ],

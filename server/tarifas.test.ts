@@ -91,6 +91,48 @@ describe("tarifas: precio de una estancia", () => {
   });
 });
 
+describe("tarifas: ajustes por día del panel", () => {
+  const aj = (m: Record<string, { precio?: number | null; minimo?: number | null }>) =>
+    new Map(Object.entries(m).map(([f, a]) => [f, { precio: a.precio ?? null, minimo: a.minimo ?? null }]));
+
+  it("precio a mano de un día", () => {
+    const ajustes = aj({ "2026-02-03": { precio: 400 } });
+    expect(cotizar("2026-02-03", "2026-02-03", ctx({ ajustes }))).toMatchObject({ tipo: "precio", importe: 400 });
+    // martes a mano + miércoles de la tabla
+    expect(cotizar("2026-02-03", "2026-02-04", ctx({ ajustes }))).toMatchObject({ tipo: "precio", importe: 650 });
+    expect(etiquetaDia("2026-02-03", new Set(), ajustes)).toEqual({ tipo: "precio", importe: 400, minimo: undefined });
+  });
+
+  it("un precio a mano rompe el pack del fin de semana", () => {
+    const ajustes = aj({ "2026-07-04": { precio: 900 } });
+    // viernes y sábado en verano: el viernes no tiene precio suelto → consulta
+    expect(cotizar("2026-07-03", "2026-07-04", ctx({ ajustes })).tipo).toBe("consultar");
+  });
+
+  it("mínimo de días puesto a mano", () => {
+    const ajustes = aj({ "2026-02-04": { minimo: 3 } });
+    expect(cotizar("2026-02-04", "2026-02-05", ctx({ ajustes })).tipo).toBe("no_disponible");
+    expect(cotizar("2026-02-03", "2026-02-05", ctx({ ajustes }))).toMatchObject({ tipo: "precio", importe: 750 });
+  });
+
+  it("sábado de verano que se alquila solo con su precio", () => {
+    const ajustes = aj({ "2026-07-04": { precio: 800, minimo: 1 } });
+    expect(cotizar("2026-07-04", "2026-07-04", ctx({ ajustes }))).toMatchObject({ tipo: "precio", importe: 800 });
+  });
+
+  it("una fecha especial con precio a mano se puede reservar", () => {
+    const ajustes = aj({ "2026-12-31": { precio: 1200 } });
+    const c = cotizar("2026-12-31", "2026-12-31", ctx({ ajustes, especiales: new Set(["2026-12-31"]) }));
+    expect(c).toMatchObject({ tipo: "precio", importe: 1200 });
+  });
+
+  it("un día de agosto con precio a mano se alquila suelto", () => {
+    const ajustes = aj({ "2026-08-12": { precio: 600 } });
+    expect(cotizar("2026-08-12", "2026-08-12", ctx({ ajustes }))).toMatchObject({ tipo: "precio", importe: 600 });
+    expect(cotizar("2026-08-12", "2026-08-13", ctx({ ajustes })).tipo).toBe("consultar");
+  });
+});
+
 describe("firma del webhook de Stripe", () => {
   const secreto = "whsec_prueba";
   const cuerpo = '{"id":"evt_1"}';

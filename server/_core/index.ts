@@ -167,6 +167,14 @@ async function runMigrations() {
       \`createdAt\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
       \`updatedAt\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
     )`);
+    // Confirmación al cliente (vale por correo y WhatsApp), con reintento.
+    for (const col of ["confirmacionWaAt", "confirmacionEmailAt"]) {
+      try {
+        await conn.execute(`ALTER TABLE \`reservas\` ADD COLUMN \`${col}\` TIMESTAMP NULL`);
+      } catch (err: any) {
+        if (err?.code !== "ER_DUP_FIELDNAME") throw err;
+      }
+    }
     await conn.execute(`CREATE TABLE IF NOT EXISTS \`reservaDias\` (
       \`fecha\` VARCHAR(10) NOT NULL PRIMARY KEY,
       \`reservaId\` INT NOT NULL,
@@ -175,6 +183,11 @@ async function runMigrations() {
     await conn.execute(`CREATE TABLE IF NOT EXISTS \`fechasEspeciales\` (
       \`fecha\` VARCHAR(10) NOT NULL PRIMARY KEY,
       \`motivo\` VARCHAR(100) NULL
+    )`);
+    await conn.execute(`CREATE TABLE IF NOT EXISTS \`diaAjustes\` (
+      \`fecha\` VARCHAR(10) NOT NULL PRIMARY KEY,
+      \`precio\` INT NULL,
+      \`minimo\` INT NULL
     )`);
 
     // Pausa de la IA cuando una persona contesta a mano (30 min).

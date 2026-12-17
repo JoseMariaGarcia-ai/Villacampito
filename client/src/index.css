@@ -188,3 +188,6 @@
 body:has([role="dialog"][data-state="open"]) .whatsapp-flotante {
   display: none;
 }
+body:has([role="dialog"][data-state="open"]) .barra-reservar-movil {
+  display: none;
+}

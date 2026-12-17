@@ -8,49 +8,10 @@ import { motion } from "framer-motion";
 import {
   Volume2, Music, Users, PartyPopper, Clock, Trash2, ShieldCheck, AlertTriangle
 } from "lucide-react";
+import { NORMAS, AVISO_NORMAS } from "@shared/normas";
 
-const RULES = [
-  {
-    icon: Volume2,
-    title: "Normativa de ruidos",
-    text: "Se debe cumplir en todo momento con las normativas referentes a ruidos y emisiones acústicas municipales.",
-  },
-  {
-    icon: Music,
-    title: "Aparatos de sonido",
-    text: "Prohibido introducir en la villa cualquier aparato de sonido. La villa cuenta con uno propio limitado en volumen.",
-  },
-  {
-    icon: Users,
-    title: "Reuniones familiares",
-    text: "Se permiten reuniones familiares y de amigos para el disfrute de la piscina, solárium, barbacoas y demás instalaciones.",
-  },
-  {
-    icon: PartyPopper,
-    title: "Fiestas",
-    text: "Está totalmente prohibido cualquier tipo de fiesta que perturbe la convivencia vecinal.",
-  },
-  {
-    icon: Users,
-    title: "Capacidad",
-    text: "Capacidad para 8 personas durmiendo. Puede haber hasta un máximo de 15 personas disfrutando de las instalaciones.",
-  },
-  {
-    icon: Clock,
-    title: "Horarios",
-    text: "Check-in: 14:00 h — Check-out: 10:00 h. Consultar la posibilidad de otros horarios.",
-  },
-  {
-    icon: Trash2,
-    title: "Limpieza a la salida",
-    text: "La propiedad hay que dejarla recogida a la salida y sin basura.",
-  },
-  {
-    icon: ShieldCheck,
-    title: "Fianza",
-    text: "Inquilinos de menos de 30 años: 500€ de fianza para garantizar el cumplimiento de las normas y posibles deterioros.",
-  },
-];
+const ICONOS = [Volume2, Music, Users, PartyPopper, Users, Clock, Trash2, ShieldCheck];
+const RULES = NORMAS.map((n, i) => ({ icon: ICONOS[i] ?? ShieldCheck, title: n.titulo, text: n.texto }));
 
 export default function RulesSection() {
   return (
@@ -108,7 +69,7 @@ export default function RulesSection() {
         >
           <AlertTriangle className="w-5 h-5 text-[oklch(0.72_0.15_60)] shrink-0 mt-0.5" />
           <p className="text-sm text-[oklch(0.28_0.07_245)] leading-relaxed">
-            El incumplimiento de estas normas puede suponer la pérdida total o parcial de la fianza depositada. Agradecemos tu colaboración para mantener Villa Campito en las mejores condiciones.
+            {AVISO_NORMAS} Agradecemos tu colaboración para mantener Villa Campito en las mejores condiciones.
           </p>
         </motion.div>
       </div>

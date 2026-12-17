@@ -233,6 +233,9 @@ export const reservas = mysqlTable("reservas", {
   stripePaymentIntent: varchar("stripePaymentIntent", { length: 255 }),
   pagadaAt: timestamp("pagadaAt"),
   avisadaAt: timestamp("avisadaAt"),
+  /** Confirmación (vale) enviada al cliente por WhatsApp y por correo. */
+  confirmacionWaAt: timestamp("confirmacionWaAt"),
+  confirmacionEmailAt: timestamp("confirmacionEmailAt"),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 });
@@ -254,4 +257,13 @@ export const reservaDias = mysqlTable("reservaDias", {
 export const fechasEspeciales = mysqlTable("fechasEspeciales", {
   fecha: varchar("fecha", { length: 10 }).primaryKey(),
   motivo: varchar("motivo", { length: 100 }),
+});
+
+/** Precio y mínimo de días puestos a mano a un día desde el panel. */
+export const diaAjustes = mysqlTable("diaAjustes", {
+  fecha: varchar("fecha", { length: 10 }).primaryKey(),
+  /** Precio del día en euros (null = el de la tabla de tarifas). */
+  precio: int("precio"),
+  /** Días mínimos de la estancia que lo incluya (1 = se alquila solo; null = como la tabla). */
+  minimo: int("minimo"),
 });

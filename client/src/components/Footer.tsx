@@ -9,10 +9,12 @@ import { MapPin } from "lucide-react";
 const NAV_LINKS = [
   { label: "Inicio", href: "#inicio" },
   { label: "Características", href: "#caracteristicas" },
+  { label: "Reservar", href: "#reservar" },
   { label: "Tarifas", href: "#tarifas" },
   { label: "Galería", href: "#galeria" },
   { label: "Vídeos", href: "#videos" },
   { label: "Normas", href: "#normas" },
+  { label: "Preguntas frecuentes", href: "#preguntas" },
   { label: "Contacto", href: "#contacto" },
 ];
 

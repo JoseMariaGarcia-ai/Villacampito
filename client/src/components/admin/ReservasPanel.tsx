@@ -5,9 +5,12 @@
  */
 
 import { useState } from "react";
-import { Loader2, Trash2, Send, Star } from "lucide-react";
+import { Loader2, Trash2, Send, Star, UserCheck } from "lucide-react";
 import { trpc } from "@/lib/trpc";
+import PreciosPorDia from "./PreciosPorDia";
 import { diasEntre, euros, fechaCorta, esFechaValida, sumarDias } from "@shared/tarifas";
+
+const localizador = (id: number) => `VC-${String(id).padStart(4, "0")}`;
 
 const ESTADO: Record<string, { texto: string; clase: string }> = {
   pagada: { texto: "Pagada", clase: "bg-green-100 text-green-700" },
@@ -23,6 +26,7 @@ export default function ReservasPanel({ password }: { password: string }) {
   const lista = trpc.reservas.listar.useQuery({ password }, { refetchInterval: 30_000 });
   const anular = trpc.reservas.anular.useMutation({ onSuccess: () => utils.reservas.listar.invalidate() });
   const reenviar = trpc.reservas.reenviarAviso.useMutation();
+  const reenviarCliente = trpc.reservas.reenviarConfirmacion.useMutation();
 
   const reservas = (lista.data?.reservas ?? []).filter(
     (r) => verTodas || r.estado === "pagada" || r.estado === "conflicto" || r.estado === "pendiente"
@@ -59,6 +63,12 @@ export default function ReservasPanel({ password }: { password: string }) {
                       {r.personas ? ` · ${r.personas} pers.` : ""}
                       {r.email ? ` · ${r.email}` : ""}
                     </p>
+                    {r.estado === "pagada" && (
+                      <p className="text-[11px] text-gray-400">
+                        {localizador(r.id)} · Vale al cliente: WhatsApp {r.confirmacionWaAt ? "✓" : "pendiente"} · correo{" "}
+                        {r.confirmacionEmailAt ? "✓" : "pendiente"}
+                      </p>
+                    )}
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     <span className={`text-xs px-2 py-1 rounded-full ${e.clase}`}>{e.texto}</span>
@@ -71,6 +81,17 @@ export default function ReservasPanel({ password }: { password: string }) {
                         title="Volver a mandar el aviso"
                       >
                         <Send className="w-4 h-4" />
+                      </button>
+                    )}
+                    {r.estado === "pagada" && (
+                      <button
+                        onClick={() => reenviarCliente.mutate({ password, id: r.id })}
+                        disabled={reenviarCliente.isPending}
+                        className="p-2 rounded-lg text-gray-400 hover:bg-gray-100"
+                        aria-label="Volver a mandar la confirmación al cliente"
+                        title="Volver a mandar la confirmación (vale) al cliente"
+                      >
+                        <UserCheck className="w-4 h-4" />
                       </button>
                     )}
                     {r.estado !== "cancelada" && r.estado !== "expirada" && (
@@ -102,7 +123,18 @@ export default function ReservasPanel({ password }: { password: string }) {
             Aviso reenviado: correo {reenviar.data.correo ? "✓" : "✗ (falta configurar Resend)"} · WhatsApp {reenviar.data.whatsapp ? "✓" : "✗"}
           </p>
         )}
+        {reenviarCliente.isSuccess && (
+          <p className="mt-1 text-xs text-gray-500">
+            Confirmación al cliente: WhatsApp {reenviarCliente.data.wa ? "✓" : "✗ (WhatsApp desconectado)"} · correo{" "}
+            {reenviarCliente.data.email ? "✓" : "✗ (falta configurar Resend)"}
+          </p>
+        )}
+        {(reenviar.error || reenviarCliente.error || anular.error) && (
+          <p className="mt-1 text-xs text-red-600">{(reenviar.error || reenviarCliente.error || anular.error)?.message}</p>
+        )}
       </section>
+
+      <PreciosPorDia password={password} />
 
       <FechasEspeciales password={password} />
     </div>

@@ -336,7 +336,10 @@ Puentes, Navidad, Fin de Año, Festivos, Mundial de Motociclismo, Puro Latino y 
 
 ## Contacto
 - WhatsApp / reservas: +34 640 723 374 (este mismo número)
-- El pago y la confirmación definitiva de la reserva se gestionan directamente con el propietario.
+- Reserva online en https://villacampito.com/#reservar: calendario con el precio de cada día, pago con tarjeta y confirmación (vale) por WhatsApp y correo. Nombre, teléfono, correo y número de personas (máximo 8) obligatorios.
+- La reserva es firme y, una vez reservada, no tiene devolución.
+- El día antes de la llegada se le llama o se le escribe por WhatsApp con las instrucciones de entrada.
+- También se puede reservar o consultar por WhatsApp; las fechas especiales siempre por WhatsApp.
 
 ## Zona — El Puerto de Santa María (información turística para huéspedes)
 ### Qué ver

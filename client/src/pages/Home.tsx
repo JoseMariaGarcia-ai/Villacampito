@@ -11,6 +11,8 @@ import PricingSection from "@/components/PricingSection";
 import GallerySection from "@/components/GallerySection";
 import VideoSection from "@/components/VideoSection";
 import RulesSection from "@/components/RulesSection";
+import FaqSection from "@/components/FaqSection";
+import BarraReservarMovil from "@/components/BarraReservarMovil";
 import TourismSection from "@/components/TourismSection";
 import ContactSection from "@/components/ContactSection";
 import Footer from "@/components/Footer";
@@ -28,10 +30,12 @@ export default function Home() {
         <GallerySection />
         <VideoSection />
         <RulesSection />
+        <FaqSection />
         <TourismSection />
         <ContactSection />
       </main>
       <Footer />
+      <BarraReservarMovil />
       <WhatsAppFloat />
       <OfferPopup />
     </div>
