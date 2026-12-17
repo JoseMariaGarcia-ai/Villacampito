@@ -1,16 +1,15 @@
 /*
  * FormularioReserva — Villa Campito
  * Nombre, teléfono, correo y personas (máx. 8), aceptación de las normas y pago con Stripe.
- * Si el pago online aún no está activo, la reserva se envía por WhatsApp.
+ * Al pagar, la confirmación (vale) le llega al cliente por WhatsApp y correo; él no envía nada.
  */
 
 import { useState } from "react";
-import { Loader2, Lock, Clock, Phone, MessageCircle, Mail } from "lucide-react";
+import { Loader2, Lock, Clock, Phone, Mail } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { trpc } from "@/lib/trpc";
 import { euros, fechaLarga, HORA_ENTRADA, HORA_SALIDA, type Cotizacion } from "@shared/tarifas";
 import { AVISO_NORMAS, CAPACIDAD_PERSONAS, NORMAS, TEXTO_INSTRUCCIONES } from "@shared/normas";
-import { enlaceWhatsappReserva } from "./whatsappReserva";
 
 type Props = {
   abierto: boolean;
@@ -36,7 +35,6 @@ export default function FormularioReserva({ abierto, onCerrar, cotizacion, pagoO
   const [personas, setPersonas] = useState("");
   const [acepta, setAcepta] = useState(false);
   const [error, setError] = useState("");
-  const [enviadoWhatsapp, setEnviadoWhatsapp] = useState(false);
   /** Muestra el error y lleva el foco al campo que falta. */
   const fallo = (mensaje: string, campo: string) => {
     setError(mensaje);
@@ -71,12 +69,7 @@ export default function FormularioReserva({ abierto, onCerrar, cotizacion, pagoO
     if (!acepta) return fallo("Marca la casilla de las normas para continuar.", "reserva-acepta");
 
     if (!pagoOnline) {
-      window.open(
-        enlaceWhatsappReserva(cotizacion, { nombre: nombre.trim(), telefono: telefono.trim(), email: email.trim(), personas }),
-        "_blank"
-      );
-      setEnviadoWhatsapp(true);
-      return;
+      return setError("El pago online se está activando. Vuelve a intentarlo en unas horas.");
     }
     crear.mutate({
       primerDia: cotizacion.dias[0],
@@ -178,9 +171,8 @@ export default function FormularioReserva({ abierto, onCerrar, cotizacion, pagoO
           <div className="space-y-2 text-sm text-[oklch(0.4_0.01_250)] bg-[oklch(0.97_0.005_80)] p-3">
             <p className="flex items-start gap-2">
               <Mail className="w-4 h-4 mt-0.5 shrink-0 text-[oklch(0.72_0.15_60)]" />
-              {pagoOnline
-                ? "Al reservar te llegará la confirmación (tu vale de reserva) por WhatsApp y por correo."
-                : "Se abrirá WhatsApp con tu reserva ya escrita: envíala y te confirmamos por WhatsApp."}
+              Al pagar, la reserva queda hecha y te enviamos la confirmación (tu vale de reserva) por WhatsApp y por
+              correo. No tienes que enviar nada.
             </p>
             <p className="flex items-start gap-2">
               <Phone className="w-4 h-4 mt-0.5 shrink-0 text-[oklch(0.72_0.15_60)]" />
@@ -211,33 +203,15 @@ export default function FormularioReserva({ abierto, onCerrar, cotizacion, pagoO
           </label>
 
           {error && <p className="text-sm text-red-600" role="alert">{error}</p>}
-          {enviadoWhatsapp && (
-            <p className="text-sm text-green-800 bg-green-50 border border-green-200 p-3" role="status">
-              Envía el mensaje que se ha abierto en WhatsApp y te confirmamos la reserva enseguida.
-            </p>
-          )}
-
-          {pagoOnline ? (
-            <button
-              type="submit"
-              disabled={crear.isPending}
-              className="w-full flex items-center justify-center gap-2 py-4 bg-[oklch(0.72_0.15_60)] hover:bg-[oklch(0.66_0.15_60)] disabled:opacity-70 text-white font-heading font-semibold uppercase tracking-wide text-sm transition-colors"
-            >
-              {crear.isPending ? <Loader2 className="w-5 h-5 animate-spin" /> : <Lock className="w-4 h-4" />}
-              Pagar {euros(cotizacion.importe)} y reservar
-            </button>
-          ) : (
-            <button
-              type="submit"
-              className="w-full flex items-center justify-center gap-2 py-4 bg-[#25D366] hover:bg-[#20BD5A] text-white font-heading font-semibold uppercase tracking-wide text-sm transition-colors"
-            >
-              <MessageCircle className="w-5 h-5" />
-              Enviar reserva por WhatsApp
-            </button>
-          )}
-          {pagoOnline && (
-            <p className="text-center text-xs text-[oklch(0.55_0.01_250)]">Pago seguro con tarjeta a través de Stripe.</p>
-          )}
+          <button
+            type="submit"
+            disabled={crear.isPending}
+            className="w-full flex items-center justify-center gap-2 py-4 bg-[oklch(0.72_0.15_60)] hover:bg-[oklch(0.66_0.15_60)] disabled:opacity-70 text-white font-heading font-semibold uppercase tracking-wide text-sm transition-colors"
+          >
+            {crear.isPending ? <Loader2 className="w-5 h-5 animate-spin" /> : <Lock className="w-4 h-4" />}
+            Pagar {euros(cotizacion.importe)} y reservar
+          </button>
+          <p className="text-center text-xs text-[oklch(0.55_0.01_250)]">Pago seguro con tarjeta a través de Stripe.</p>
         </form>
       </DialogContent>
     </Dialog>
