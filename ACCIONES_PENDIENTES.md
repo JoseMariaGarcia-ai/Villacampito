@@ -1,44 +1,66 @@
 # Tareas pendientes del dueño (Villa Campito)
 
-Lo que falta para que las reservas se cobren online. Mientras no esté, el calendario
-funciona igual y la reserva se manda por WhatsApp con el mensaje ya escrito.
+Lo que tienes que hacer o darme para que las reservas online funcionen enteras.
+Mientras falte Stripe, el calendario funciona igual pero la reserva se manda por
+WhatsApp con el mensaje ya escrito (sin cobro).
 
-## 1. Stripe (cobro de las reservas)
-- [ ] Dar a Claude la **clave secreta** de Stripe (empieza por `sk_live_…`) para ponerla en
-      Railway como `STRIPE_SECRET_KEY`. No pegarla en el chat: Claude la pide con un formulario
-      seguro o se pone directamente en Railway → servicio → Variables.
-- [ ] En Stripe → Desarrolladores → Webhooks → «Añadir destino»:
+## 1. Stripe (cobro de las reservas) — IMPRESCINDIBLE
+- [ ] Cuenta de Stripe activada para cobrar (datos de la empresa o autónomo y cuenta
+      bancaria donde recibir el dinero).
+- [ ] Darme la **clave secreta** (Stripe → Desarrolladores → Claves de API, empieza por
+      `sk_live_…`). No la pegues en el chat: te la pido con un formulario seguro o la pones
+      tú en Railway → servicio → Variables como `STRIPE_SECRET_KEY`.
+- [ ] Crear el aviso (webhook): Stripe → Desarrolladores → Webhooks → «Añadir destino»
   - URL: `https://villacampito.com/api/stripe/webhook`
   - Eventos: `checkout.session.completed`, `checkout.session.async_payment_succeeded`,
     `checkout.session.expired`
   - Copiar el «secreto de firma» (`whsec_…`) a Railway como `STRIPE_WEBHOOK_SECRET`.
+- (Opcional) Si prefieres que te lo configure yo, dame acceso a la cuenta de Stripe como
+  desarrollador (Stripe → Ajustes → Equipo → invitar).
 
-## 2. Resend (aviso por correo de cada reserva)
-- [ ] Dar a Claude la clave de Resend (`re_…`) → Railway `RESEND_API_KEY`.
-- [ ] En Resend → Domains, añadir `villacampito.com` y poner en el DNS los registros que indique
-      (si no, los correos no salen desde @villacampito.com).
-- [ ] Poner en Railway `AVISO_EMAIL` con el correo donde quieres recibir los avisos.
+## 2. Resend (correos: aviso para ti y vale para el cliente) — IMPRESCINDIBLE para el correo
+- [ ] Crear cuenta en resend.com y darme la clave de API (`re_…`) → Railway `RESEND_API_KEY`.
+- [ ] Resend → Domains → añadir `villacampito.com` y poner en el DNS del dominio los registros
+      que te indique (si no, los correos no salen desde @villacampito.com). Si me das acceso al
+      DNS del dominio, lo hago yo.
+- [ ] Decirme a qué correo quieres que te lleguen los avisos (lo pongo en Railway como
+      `AVISO_EMAIL`; no se guarda en el código, que es público).
 - (Opcional) `RESEND_FROM` si quieres otro remitente; por defecto
   «Villa Campito <reservas@villacampito.com>».
 
 ## 3. WhatsApp
-- El aviso de cada reserva va al 629 54 10 73 (variable `AVISO_WHATSAPP` para cambiarlo) desde
-  el WhatsApp de la villa conectado al panel. Si ese WhatsApp está desconectado, el aviso no sale
-  (el correo sí).
+- El aviso de cada reserva te llega al 629 54 10 73 (variable `AVISO_WHATSAPP` para cambiarlo)
+  y la confirmación (vale) al cliente, los dos desde el WhatsApp de la villa conectado al panel.
+- [ ] Mantener ese WhatsApp conectado (panel → WhatsApp). Si está desconectado, el mensaje se
+      vuelve a intentar solo durante 48 horas; el correo sale igual.
 
-## 4. Revisar
-- [ ] Confirmar las reglas de precio del calendario (ver «Cómo se calcula el precio» abajo).
-- [ ] Marcar en el panel → Reservas → «Fechas con precio especial» la Feria, el Mundial de
-      Motociclismo, Puro Latino, puentes… (ya están Navidad, Nochevieja, Reyes y Semana Santa 2027).
+## 4. Revisar y decidir
+- [ ] Confirmar las reglas de precio (abajo). Sobre todo: varios días seguidos entre semana se
+      cobran sumando el precio de cada día (la tabla antigua decía «más de 1 día: consultar»).
+- [ ] Marcar en el panel → Reservas las fechas con precio especial: Feria, Mundial de
+      Motociclismo, Puro Latino, puentes… (ya están Navidad, Nochevieja, Reyes y Semana Santa
+      2027). También puedes pinchar esos días y ponerles directamente su precio.
 - [ ] En Railway hay una variable antigua llamada « ADMIN_PASSWORD» (con un espacio delante):
       borrarla. La buena es `ADMIN_PASSWORD`.
+- [ ] Hacer una reserva de prueba real cuando esté Stripe (puedes anularla y devolverla desde
+      Stripe).
 
 ## Cómo se calcula el precio (shared/tarifas.ts)
-- Cada día a su precio de la tabla de tarifas; viernes+sábado o viernes a domingo, con el precio
-  de fin de semana de 2 o 3 días.
-- Donde el fin de semana es de 2 días como mínimo, el viernes o el sábado suelto no se puede reservar.
+- Cada día a su precio de la tabla de tarifas; viernes+sábado, sábado+domingo o viernes a
+  domingo, con el precio de fin de semana de 2 o 3 días.
+- Donde el fin de semana es de 2 días como mínimo, el viernes o el sábado suelto no se puede
+  reservar.
 - 7 días de lunes a lunes = precio de semana; nunca se cobra más que la semana.
 - Agosto: solo semanas completas de lunes a lunes.
-- Más de 7 días, cambio de temporada, fechas especiales, hoy mismo o años sin tarifas: «consulta»
-  por WhatsApp.
+- Más de 7 días, cambio de temporada, fechas especiales, hoy mismo o años sin tarifas:
+  «consulta» por WhatsApp.
+- Desde el panel (Reservas → «Precio y mínimo de días por día») puedes pinchar uno o varios días
+  y ponerles su propio precio o decir si se alquilan solos o con un mínimo de días. Eso manda
+  sobre la tabla.
 - Entrada a las 14:00 y salida a las 10:00.
+
+## Seguridad
+- Los días se bloquean al empezar a pagar (35 minutos) y quedan ocupados en cuanto Stripe
+  confirma el pago. Nadie puede pagar unos días ya reservados o apartados.
+- La reserva es firme y sin devolución (lo acepta el cliente antes de pagar). Si hubiera que
+  devolver algo, se hace desde Stripe.
