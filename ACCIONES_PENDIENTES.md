@@ -31,6 +31,8 @@ Cloudflare te la reenvía a tu correo.
       `resend._domainkey`, y el MX y el TXT de `send`). Todos en «Solo DNS» (nube gris).
       No tocan el correo que entra en info@, que va por los MX del dominio raíz.
 - [ ] En Resend pulsar «Verify DNS Records» y esperar a que salga «Verified».
+- [ ] Orden recomendado: primero Cloudflare (b) y la prueba de info@; después la clave de Resend.
+      Así ninguna respuesta de un cliente a info@ se pierde.
 - [ ] Resend → API Keys → crear una clave con permiso «Sending access» y dármela (la pongo en
       Railway como `RESEND_API_KEY`; no la pegues en el chat, te la pido con un formulario seguro).
 

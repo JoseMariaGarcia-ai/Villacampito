@@ -165,13 +165,13 @@ export type EtiquetaDia =
 export function etiquetaDia(f: string, especiales: ReadonlySet<string>, ajustes: AjustesDias = SIN_AJUSTES): EtiquetaDia {
   const a = ajustes.get(f);
   const minimo = a?.minimo != null && a.minimo > 1 ? a.minimo : undefined;
+  const enAgosto = !especiales.has(f) && temporadaDe(f)?.precios.soloSemanas === true;
   if (a?.precio != null) {
     // Sin «se alquila solo», un día de agosto o de fin de semana de temporada alta
-    // sigue con su mínimo aunque tenga precio propio.
+    // sigue con su mínimo aunque tenga precio propio. En agosto, siempre la semana.
     let m = minimo;
-    if (m == null && a.minimo !== 1 && !especiales.has(f) && noSeVendeSuelto(f)) {
-      m = temporadaDe(f)?.precios.soloSemanas ? 7 : 2;
-    }
+    if (enAgosto && a.minimo !== 1) m = 7;
+    else if (m == null && a.minimo !== 1 && !especiales.has(f) && noSeVendeSuelto(f)) m = 2;
     return { tipo: "precio", importe: a.precio, minimo: m };
   }
   if (especiales.has(f)) return { tipo: "consultar" };
@@ -193,27 +193,6 @@ function precioSuelto(p: PreciosTemporada, ds: number): number | null {
   return ds === 5 ? p.viernes : ds === 6 ? p.sabado : ds === 0 ? p.domingo : p.entreSemana;
 }
 
-/**
- * Lo que vale un día en la tabla aunque no se venda suelto: su precio suelto; en
- * agosto, la séptima parte de la semana; en un fin de semana de temporada alta, su
- * parte del pack (viernes y sábado, la mitad del de 2 días; domingo, lo que añade
- * el de 3 días). Un precio a mano se cobra como diferencia sobre esto.
- */
-function precioEquivalente(f: string, especiales: ReadonlySet<string>): number | null {
-  if (especiales.has(f)) return null;
-  const t = temporadaDe(f);
-  if (!t) return null;
-  const p = t.precios;
-  if (p.soloSemanas) return p.semana != null ? Math.round(p.semana / 7) : null;
-  const ds = diaSemana(f);
-  const suelto = precioSuelto(p, ds);
-  if (suelto != null) return suelto;
-  if (p.finde2 == null) return null;
-  if (ds === 5 || ds === 6) return Math.round(p.finde2 / 2);
-  if (ds === 0) return p.finde3 != null ? p.finde3 - p.finde2 : Math.round(p.finde2 / 2);
-  return null;
-}
-
 /** Día que la tabla no vende suelto (fin de semana de temporada alta, agosto). */
 function noSeVendeSuelto(f: string): boolean {
   const t = temporadaDe(f);
@@ -228,6 +207,8 @@ export const TEXTO_SEMANAS_AGOSTO = "En agosto se reserva por semanas completas,
 /** Aviso de reserva mínima de un día (null si se puede reservar suelto). */
 export function textoMinimo(f: string, especiales: ReadonlySet<string>, ajustes: AjustesDias = SIN_AJUSTES): string | null {
   const a = ajustes.get(f);
+  const enAgosto = !especiales.has(f) && temporadaDe(f)?.precios.soloSemanas === true;
+  if (enAgosto && a?.minimo !== 1) return TEXTO_SEMANAS_AGOSTO;
   if (a?.minimo != null) return a.minimo > 1 ? `En esta fecha la reserva mínima es de ${a.minimo} días.` : null;
   const e = etiquetaDia(f, especiales, ajustes);
   if (e.tipo === "minimo2") return TEXTO_MINIMO_FINDE;
@@ -239,6 +220,7 @@ export function textoMinimo(f: string, especiales: ReadonlySet<string>, ajustes:
 /** Días mínimos de una estancia que empiece por `f` (para proponer la salida en el calendario). */
 export function minimoDelDia(f: string, especiales: ReadonlySet<string>, ajustes: AjustesDias = SIN_AJUSTES): number {
   const a = ajustes.get(f);
+  if (!especiales.has(f) && temporadaDe(f)?.precios.soloSemanas && a?.minimo !== 1) return 7;
   if (a?.minimo != null) return a.minimo;
   const e = etiquetaDia(f, especiales, ajustes);
   if (e.tipo === "minimo2") return 2;
@@ -304,138 +286,142 @@ export function cotizar(primero: string, ultimo: string, ctx: ContextoCotizacion
     return { tipo: "consultar", motivo: "Esas fechas tienen precio especial: escríbenos y te lo damos al momento.", ...base };
   }
   const ok = (importe: number, concepto: string): Cotizacion => ({ tipo: "precio", importe, concepto, ...base });
+  const consultar = (motivo: string): Cotizacion => ({ tipo: "consultar", motivo, ...base });
 
-  // Un precio a mano funciona como subida o bajada sobre lo que vale ese día en
-  // la tabla (así se mantienen los packs, la semana, los mínimos y los
-  // descuentos). Se cobra tal cual («fijo») solo si el día no tiene valor de
-  // tabla (fecha especial, sin tarifa) o si el dueño lo deja alquilar solo en un
-  // día que la tabla no vende suelto.
-  const equivalente = (d: string) => precioEquivalente(d, ctx.especiales);
-  const esFijo = (d: string) =>
-    precioAMano(d) != null && (equivalente(d) == null || (noSeVendeSuelto(d) && ajustes.get(d)?.minimo === 1));
-  const fijos = dias.filter(esFijo);
-  const deTabla = dias.filter((d) => !esFijo(d));
-
-  // Todos los días con precio fijo a mano: la suma.
-  if (deTabla.length === 0) {
-    const total = dias.reduce((acc, d) => acc + (precioAMano(d) ?? 0), 0);
-    return ok(total, n === 1 ? "Precio del día" : `${n} días`);
+  // Días con precio a mano que se cobran tal cual: fecha especial, sin tarifa
+  // publicada, o días que el dueño deja alquilar solos («se alquila solo»).
+  const libreAMano = (d: string) =>
+    precioAMano(d) != null && (ctx.especiales.has(d) || !temporadaDe(d) || ajustes.get(d)?.minimo === 1);
+  if (dias.every(libreAMano)) {
+    const total = dias.reduce((acc, d) => acc + precioAMano(d)!, 0);
+    return total > 0 ? ok(total, n === 1 ? "Precio del día" : `${n} días`) : consultar("Escríbenos y te damos el precio.");
   }
-  const tarifas = new Set(deTabla.map((d) => temporadaDe(d)?.precios ?? null));
-  if (tarifas.has(null)) {
-    return { tipo: "consultar", motivo: "Aún no hay tarifas publicadas para esas fechas: escríbenos y te damos precio.", ...base };
+  if (dias.some((d) => !temporadaDe(d) && precioAMano(d) == null)) {
+    return consultar("Aún no hay tarifas publicadas para esas fechas: escríbenos y te damos precio.");
   }
-  if (tarifas.size > 1) {
-    return { tipo: "consultar", motivo: "Tu estancia cambia de temporada: escríbenos y te damos el precio.", ...base };
-  }
-  const p = temporadaDe(deTabla[0])!.precios;
+  // Días que van «fuera de tabla» (especiales o sin tarifa, ya con precio a mano).
+  const fueraDeTabla = (d: string) => ctx.especiales.has(d) || !temporadaDe(d);
+  const tarifas = new Set(dias.filter((d) => !fueraDeTabla(d)).map((d) => temporadaDe(d)!.precios));
+  if (tarifas.size !== 1) return consultar("Tu estancia cambia de temporada: escríbenos y te damos el precio.");
+  const p = Array.from(tarifas)[0];
   const ds = diaSemana(primero);
-  // Diferencia de los precios a mano sobre el precio de tabla de su día.
-  const ajuste = dias.reduce((acc, d) => {
-    const m = precioAMano(d);
-    const t = equivalente(d);
-    return m != null && t != null && !esFijo(d) ? acc + (m - t) : acc;
-  }, 0);
 
   // Agosto: semanas completas de lunes a lunes; 2 o más semanas, 20 % de descuento.
-  if (p.soloSemanas && p.semana != null && ds === 1 && n % 7 === 0) {
-    // Todos los precios a mano de la estancia cuentan como diferencia sobre la semana.
-    const ajusteSemanas = dias.reduce((acc, d) => {
-      const m = precioAMano(d);
-      const t = equivalente(d);
-      return m != null && t != null ? acc + (m - t) : acc;
-    }, 0);
-    const semanas = n / 7;
-    if (semanas === 1) return ok(Math.max(0, p.semana + ajusteSemanas), "Semana (lunes a lunes)");
-    const pct = Math.round(DESCUENTO_SEMANAS_AGOSTO * 100);
-    return ok(
-      Math.max(0, Math.round(semanas * p.semana * (1 - DESCUENTO_SEMANAS_AGOSTO)) + ajusteSemanas),
-      `${semanas} semanas (lunes a lunes, −${pct} %)`
-    );
-  }
+  // Cada día vale la séptima parte de la semana; un precio a mano sustituye esa parte.
   if (p.soloSemanas) {
-    return {
-      tipo: "no_disponible",
-      motivo: "En agosto se reserva por semanas completas, de lunes a lunes.",
-      ...base,
-    };
+    if (p.semana != null && ds === 1 && n % 7 === 0) {
+      const parte = p.semana / 7;
+      const semanas = n / 7;
+      const bruto = dias.reduce((acc, d) => acc + (precioAMano(d) ?? parte), 0);
+      const pct = Math.round(DESCUENTO_SEMANAS_AGOSTO * 100);
+      const total = Math.round(semanas >= 2 ? bruto * (1 - DESCUENTO_SEMANAS_AGOSTO) : bruto);
+      if (total <= 0) return consultar("Escríbenos y te damos el precio.");
+      return ok(total, semanas === 1 ? "Semana (lunes a lunes)" : `${semanas} semanas (lunes a lunes, −${pct} %)`);
+    }
+    return { tipo: "no_disponible", motivo: TEXTO_SEMANAS_AGOSTO, ...base };
   }
-  if (n > 7) {
-    return { tipo: "consultar", motivo: "Para estancias de más de una semana, escríbenos y te damos precio.", ...base };
-  }
-  // Semana completa de lunes a lunes.
-  if (n === 7 && ds === 1 && p.semana != null && fijos.length === 0) {
-    return ok(p.semana + ajuste, "Semana (lunes a lunes)");
-  }
+  if (n > 7) return consultar("Para estancias de más de una semana, escríbenos y te damos precio.");
 
-  // Cada día a su precio y el fin de semana con su precio de pack (viernes a
-  // domingo, viernes y sábado, o sábado y domingo), salvo que alguno de esos
-  // días tenga un precio fijo a mano.
-  const sinFijos = (desde: number, cuantos: number) => dias.slice(desde, desde + cuantos).every((d) => !esFijo(d));
+  // Cada día vale su parte de la tabla: su precio suelto o su parte del pack de
+  // fin de semana (viernes a domingo, viernes y sábado, o sábado y domingo). Un
+  // precio a mano sustituye esa parte; dentro de un pack, si el día tiene precio
+  // suelto, se le aplica la misma rebaja que lleva el pack.
+  const valorAMano = (d: string, parte: number): number => {
+    const m = precioAMano(d)!;
+    const suelto = precioSuelto(p, diaSemana(d));
+    return suelto != null && suelto > 0 ? Math.round((m * parte) / suelto) : m;
+  };
+  const rompePack = (desde: number, cuantos: number) => dias.slice(desde, desde + cuantos).some(fueraDeTabla);
   let total = 0;
   let packs = 0;
-  let entreSemana = 0; // días de lunes a jueves cobrados a precio de tabla
+  let hayAMano = false;
+  let diferenciaAMano = 0; // lo que cambian los precios a mano respecto a la tabla
+  const entreSemana: number[] = []; // valor de cada día de lunes a jueves
+  const sumarPack = (desde: number, partes: number[]) => {
+    partes.forEach((parte, k) => {
+      const d = dias[desde + k];
+      const v = precioAMano(d) != null ? valorAMano(d, parte) : parte;
+      if (precioAMano(d) != null) {
+        hayAMano = true;
+        diferenciaAMano += v - parte;
+      }
+      total += v;
+    });
+    packs++;
+  };
   for (let i = 0; i < n; ) {
     const d = dias[i];
     const dsi = diaSemana(d);
-    if (esFijo(d)) {
-      total += precioAMano(d)!;
+    const m = precioAMano(d);
+    if (fueraDeTabla(d)) {
+      total += m!;
+      hayAMano = true;
       i++;
       continue;
     }
-    if (dsi === 5 && i + 2 < n && p.finde3 != null && sinFijos(i, 3)) {
-      total += p.finde3;
-      packs++;
+    if (dsi === 5 && i + 2 < n && p.finde3 != null && p.finde2 != null && !rompePack(i, 3)) {
+      const mitad = Math.round(p.finde2 / 2);
+      sumarPack(i, [mitad, p.finde2 - mitad, p.finde3 - p.finde2]);
       i += 3;
       continue;
     }
-    if ((dsi === 5 || dsi === 6) && i + 1 < n && p.finde2 != null && sinFijos(i, 2)) {
-      total += p.finde2;
-      packs++;
+    if ((dsi === 5 || dsi === 6) && i + 1 < n && p.finde2 != null && !rompePack(i, 2)) {
+      const mitad = Math.round(p.finde2 / 2);
+      sumarPack(i, [mitad, p.finde2 - mitad]);
       i += 2;
       continue;
     }
     const suelto = precioSuelto(p, dsi);
     if (suelto == null) {
-      if (fijos.length > 0) {
-        return {
-          tipo: "consultar",
-          motivo: "Ese fin de semana tiene un día con precio especial: escríbenos y te lo damos al momento.",
-          ...base,
-        };
+      // Día que la tabla no vende suelto: solo si el dueño lo deja alquilar solo.
+      if (m != null && ajustes.get(d)?.minimo === 1) {
+        total += m;
+        hayAMano = true;
+        i++;
+        continue;
       }
-      if (n === 1 && p.finde2 != null && ajustes.get(d)?.minimo !== 1) {
-        return { tipo: "no_disponible", motivo: TEXTO_MINIMO_FINDE, ...base };
-      }
-      return {
-        tipo: "consultar",
-        motivo:
-          dsi === 0 && p.finde2 != null
-            ? "En estas fechas el fin de semana se alquila entrando el viernes o el sábado: escríbenos y te ayudamos."
-            : "Para esas fechas el precio se da a medida: escríbenos por WhatsApp y te lo damos al momento.",
-        ...base,
-      };
+      if (n === 1 && p.finde2 != null) return { tipo: "no_disponible", motivo: TEXTO_MINIMO_FINDE, ...base };
+      return consultar(
+        dsi === 0 && p.finde2 != null
+          ? "En estas fechas el fin de semana se alquila entrando el viernes o el sábado: escríbenos y te ayudamos."
+          : "Para esas fechas el precio se da a medida: escríbenos por WhatsApp y te lo damos al momento."
+      );
     }
-    total += suelto;
-    if (dsi >= 1 && dsi <= 4) entreSemana++;
+    const v = m ?? suelto;
+    if (m != null) {
+      hayAMano = true;
+      diferenciaAMano += m - suelto;
+    }
+    total += v;
+    if (dsi >= 1 && dsi <= 4) entreSemana.push(v);
     i++;
   }
-  // 2 o más días entre semana: 20 % de descuento en esos días (decisión del dueño, 17/12/2026).
+  // 2 o más días entre semana: 20 % de descuento sobre lo que valen esos días.
   let descuento = 0;
-  if (entreSemana >= 2 && p.entreSemana != null) {
-    descuento = Math.round(entreSemana * p.entreSemana * DESCUENTO_ENTRE_SEMANA);
+  if (entreSemana.length >= 2) {
+    descuento = Math.round(entreSemana.reduce((a, b) => a + b, 0) * DESCUENTO_ENTRE_SEMANA);
     total -= descuento;
   }
-  // Nunca más que la semana (si no hay precios fijos por medio).
+  // Semana de lunes a lunes sin precios a mano: su precio. Y nunca más que la
+  // semana (más lo que cambien los precios a mano), salvo con fechas especiales.
   let topeSemana = false;
-  if (p.semana != null && total > p.semana && fijos.length === 0) {
-    total = p.semana;
-    topeSemana = true;
+  let esSemana = false;
+  if (p.semana != null && !dias.some(fueraDeTabla)) {
+    if (n === 7 && ds === 1 && !hayAMano) {
+      total = p.semana;
+      esSemana = true;
+    } else if (total > p.semana + diferenciaAMano) {
+      total = p.semana + diferenciaAMano;
+      topeSemana = true;
+    }
   }
-  total = Math.max(0, total + ajuste);
+  total = Math.round(total);
+  if (total <= 0) return consultar("Escríbenos y te damos el precio.");
 
   let concepto: string;
-  if (topeSemana) {
+  if (esSemana) {
+    concepto = "Semana (lunes a lunes)";
+  } else if (topeSemana) {
     concepto = `${n} días (precio de semana)`;
   } else if (n === 1) {
     concepto = ds === 5 ? "Viernes" : ds === 6 ? "Sábado" : ds === 0 ? "Domingo" : "Día entre semana";

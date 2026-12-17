@@ -70,6 +70,11 @@ function limitarReservasPorIp(ip: string | undefined) {
   if (reservasPorIp.size > 5000) reservasPorIp.clear();
 }
 
+function devolverIntentoPorIp(ip: string | undefined) {
+  const lista = reservasPorIp.get(ip || "desconocida");
+  if (lista?.length) lista.pop();
+}
+
 const adminProcedure = publicProcedure
   .input(z.object({ password: z.string() }))
   .use(({ input, ctx, next }) => {
@@ -242,7 +247,15 @@ export const appRouter = router({
       )
       .mutation(async ({ input, ctx }) => {
         limitarReservasPorIp(ctx.req.ip);
-        return conErroresDeReserva(() => crearReservaYPago({ ...input }));
+        try {
+          return await conErroresDeReserva(() => crearReservaYPago({ ...input }));
+        } catch (err) {
+          // Un error de datos o de fechas no gasta intento (sí los fallos al abrir el pago).
+          if (err instanceof TRPCError && (err.code === "BAD_REQUEST" || err.code === "CONFLICT")) {
+            devolverIntentoPorIp(ctx.req.ip);
+          }
+          throw err;
+        }
       }),
 
     /** Público: estado de una reserva (página de vuelta del pago). */

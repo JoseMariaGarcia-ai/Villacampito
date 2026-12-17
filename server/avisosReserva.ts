@@ -43,7 +43,7 @@ export function lineasAviso(r: Pick<Reserva, "nombre" | "telefono" | "email" | "
   return lineas;
 }
 
-type Correo = { para: string[]; asunto: string; texto: string; html: string };
+type Correo = { para: string[]; asunto: string; texto: string; html: string; responderA?: string | null };
 
 async function enviarCorreo(c: Correo): Promise<boolean> {
   const clave = process.env.RESEND_API_KEY?.trim();
@@ -58,7 +58,7 @@ async function enviarCorreo(c: Correo): Promise<boolean> {
       body: JSON.stringify({
         from: process.env.RESEND_FROM?.trim() || "Villa Campito <info@villacampito.com>",
         to: c.para,
-        reply_to: process.env.RESEND_REPLY_TO?.trim() || "info@villacampito.com",
+        reply_to: c.responderA || process.env.RESEND_REPLY_TO?.trim() || "info@villacampito.com",
         subject: c.asunto,
         text: c.texto,
         html: c.html,
@@ -77,7 +77,7 @@ async function enviarCorreo(c: Correo): Promise<boolean> {
 }
 
 /** Correo al dueño (AVISO_EMAIL, admite varios separados por comas). */
-export async function enviarCorreoAviso(asunto: string, lineas: string[]): Promise<boolean> {
+export async function enviarCorreoAviso(asunto: string, lineas: string[], responderA?: string | null): Promise<boolean> {
   const para = (process.env.AVISO_EMAIL ?? "").split(",").map((x) => x.trim()).filter(Boolean);
   if (para.length === 0) {
     console.warn("[Avisos] Correo al dueño sin enviar: falta AVISO_EMAIL");
@@ -85,6 +85,7 @@ export async function enviarCorreoAviso(asunto: string, lineas: string[]): Promi
   }
   return enviarCorreo({
     para,
+    responderA, // al contestar el aviso se le escribe al cliente
     asunto,
     texto: lineas.join("\n"),
     html: `<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.6"><h2 style="margin:0 0 12px">${escaparHtml(asunto)}</h2>${lineas
@@ -209,7 +210,7 @@ export async function avisarReservaPagada(r: Reserva, extra?: string): Promise<{
   const asunto = `Nueva reserva: ${r.nombre}, ${fechaLarga(r.entrada)}`;
   const { enviarAvisoWhatsapp } = await import("./baileys.service");
   const [correo, whatsapp] = await Promise.all([
-    enviarCorreoAviso(asunto, lineas),
+    enviarCorreoAviso(asunto, lineas, r.email),
     enviarAvisoWhatsapp(
       process.env.AVISO_WHATSAPP?.trim() || WHATSAPP_DUENO_POR_DEFECTO,
       [`🏡 *Nueva reserva en Villa Campito*`, "", ...lineas].join("\n")
