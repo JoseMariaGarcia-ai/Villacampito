@@ -209,6 +209,17 @@ async function runMigrations() {
       \`exportPedidoAt\` TIMESTAMP NULL,
       \`caidaHuella\` VARCHAR(64) NULL
     )`);
+    for (const columna of [
+      "`copiasRevisadasAt` TIMESTAMP NULL",
+      "`exportPedidoAt` TIMESTAMP NULL",
+      "`caidaHuella` VARCHAR(64) NULL",
+    ]) {
+      try {
+        await conn.execute(`ALTER TABLE \`sincronizaciones\` ADD COLUMN ${columna}`);
+      } catch (e: any) {
+        if (e?.code !== "ER_DUP_FIELDNAME") console.warn("[DB] sincronizaciones:", e?.message ?? e);
+      }
+    }
     await conn.execute(`CREATE TABLE IF NOT EXISTS \`bookingCopias\` (
       \`fecha\` VARCHAR(10) NOT NULL PRIMARY KEY,
       \`creadoAt\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP

@@ -143,8 +143,11 @@ async function esperarLectura() {
 }
 
 function lanzar(opciones: { direccionNueva?: boolean } = {}): Promise<Resultado> {
-  enCurso = sincronizar(opciones).finally(() => (enCurso = null));
-  return enCurso;
+  const lectura: Promise<Resultado> = sincronizar(opciones).finally(() => {
+    if (enCurso === lectura) enCurso = null;
+  });
+  enCurso = lectura;
+  return lectura;
 }
 
 /** Lee el calendario de Booking y deja sus noches ocupadas en la web. */
@@ -273,6 +276,7 @@ async function sincronizar(opciones: { direccionNueva?: boolean }): Promise<Resu
       await avisarConflictos(noches, fila?.conflictosAvisados ?? "", false).catch((err) =>
         console.error("[Booking] No se han podido revisar los conflictos:", err)
       );
+      await avisarSiLlevaHorasSinLeer().catch(() => undefined);
       return {
         ok: true,
         dias: noches.size,
@@ -283,7 +287,11 @@ async function sincronizar(opciones: { direccionNueva?: boolean }): Promise<Resu
     // Días cerrados a mano que también tenía Booking: se apuntan una sola vez (nunca
     // se borran del panel) y desde entonces se abren cuando Booking los libera.
     await revisarCopiasManuales(noches, fila).catch((err) => console.error("[Booking] Días copiados de Booking:", err));
-    await liberarCopiasQueBookingAbre(noches).catch((err) => console.error("[Booking] Días copiados de Booking:", err));
+    // Con una dirección recién puesta no se abre nada: si fuera la de otro alojamiento,
+    // abriría de golpe los días copiados. Se hace desde la lectura siguiente.
+    if (!opciones.direccionNueva) {
+      await liberarCopiasQueBookingAbre(noches).catch((err) => console.error("[Booking] Días copiados de Booking:", err));
+    }
 
     await avisarConflictos(noches, fila?.conflictosAvisados ?? "", primeraLectura).catch((err) =>
       console.error("[Booking] No se han podido revisar los conflictos:", err)
@@ -350,8 +358,22 @@ async function revisarCopiasManuales(
     console.log(
       `[Booking] Días cerrados a mano que también tiene Booking (${cerradas.length}): ${cerradas.sort().join(", ") || "ninguno"}`
     );
+    if (cerradas.length) {
+      await avisarDueno("Booking conectado: días cerrados a mano que también tiene Booking", [
+        `Estos días los tenías cerrados a mano en la web y Booking también los tiene ocupados: ${cerradas
+          .sort()
+          .map((f) => fechaLarga(f))
+          .join(", ")}.`,
+        "Se toman como copia de Booking: no se le mandan y se abrirán solos en la web cuando Booking los libere.",
+        "Si alguno lo cerraste tú por tu cuenta (una reserva directa, uso propio…), entra en el panel → Reservas → Sincronización con Booking y pulsa «Son cierres míos: mantenerlos cerrados».",
+      ]).catch(() => false);
+    }
   } else {
     console.log("[Booking] Booking ya leía el calendario de la web: no se apunta ningún día como copia");
+    await avisarDueno("Booking conectado", [
+      "Booking ya leía el calendario de la web antes de conectarlo, así que los días que tenías cerrados a mano siguen siendo cierres de la web y se mandan a Booking.",
+      "Si alguno era solo una copia de una reserva de Booking y Booking la cancela, ese día no se abrirá solo: ábrelo tú en el panel.",
+    ]).catch(() => false);
   }
   await db.update(sincronizaciones).set({ copiasRevisadasAt: sql`NOW()` as any }).where(eq(sincronizaciones.id, ID));
 }
@@ -377,8 +399,23 @@ async function liberarCopiasQueBookingAbre(noches: Map<string, string>) {
     else if (!noches.has(fecha)) abrir.push(fecha);
   }
   if (abrir.length) {
-    await db.delete(occupiedDates).where(inArray(occupiedDates.date, abrir));
+    // Solo cae lo que siga siendo copia en este instante (si el dueño acaba de pulsar
+    // «mantenerlos cerrados» o de cerrarlo a mano, ya no está en bookingCopias).
+    await db
+      .delete(occupiedDates)
+      .where(
+        and(
+          inArray(occupiedDates.date, abrir),
+          inArray(occupiedDates.date, db.select({ fecha: bookingCopias.fecha }).from(bookingCopias))
+        )
+      );
     console.log(`[Booking] Booking ha liberado días copiados a mano; abiertos en la web: ${abrir.sort().join(", ")}`);
+    await avisarDueno("Días abiertos en la web: Booking los ha liberado", [
+      `Booking ya no tiene ocupados estos días que estaban cerrados a mano como copia de Booking, y se han abierto en la web: ${abrir
+        .map((f) => fechaLarga(f))
+        .join(", ")}.`,
+      "Si alguno debía seguir cerrado, ciérralo otra vez en el panel (Calendario).",
+    ]).catch(() => false);
   }
   const fuera = olvidar.concat(abrir);
   if (fuera.length) await db.delete(bookingCopias).where(inArray(bookingCopias.fecha, fuera));
