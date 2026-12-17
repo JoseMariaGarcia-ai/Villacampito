@@ -298,3 +298,39 @@ describe("estancias que cruzan dos temporadas: cada día con su tarifa", () => {
     if (c.tipo === "precio" && jueves.tipo === "precio") expect(c.importe).toBe(jueves.importe + 1850);
   });
 });
+
+describe("revisión de Fable: cruces de temporada", () => {
+  const precio = (a: string, b: string) => {
+    const c = cotizar(a, b, ctx());
+    return c.tipo === "precio" ? c.importe : c.tipo;
+  };
+  it("semana de agosto + semana de septiembre = lo mismo que por separado", () => {
+    expect(precio("2026-08-24", "2026-09-06")).toBe((precio("2026-08-24", "2026-08-30") as number) + (precio("2026-08-31", "2026-09-06") as number));
+  });
+  it("semana de verano + semana de agosto = lo mismo que por separado", () => {
+    expect(precio("2026-07-27", "2026-08-09")).toBe((precio("2026-07-27", "2026-08-02") as number) + (precio("2026-08-03", "2026-08-09") as number));
+  });
+  it("7 días que cruzan nunca pasan de la semana más cara", () => {
+    expect(precio("2026-06-11", "2026-06-17")).toBeLessThanOrEqual(3050);
+    expect(precio("2027-09-09", "2027-09-15")).toBeLessThanOrEqual(2050);
+  });
+  it("viernes de abril y fin de semana de mayo: más días nunca cuestan lo mismo que menos", () => {
+    const tres = precio("2027-04-30", "2027-05-02") as number;
+    const dos = precio("2027-05-01", "2027-05-02") as number;
+    expect(tres).toBeGreaterThan(dos);
+  });
+  it("agosto con precio a mano y «se alquila solo» se puede cruzar", () => {
+    const ajustes = new Map([["2026-08-03", { precio: 600, minimo: 1 }]]);
+    expect(cotizar("2026-08-01", "2026-08-03", ctx({ ajustes }))).toMatchObject({ tipo: "precio", importe: 1550 + 600 });
+  });
+  it("fecha especial con precio dentro de la semana de agosto no rompe la semana al cruzar", () => {
+    const ajustes = new Map([["2026-08-05", { precio: 800, minimo: null }]]);
+    const c = cotizar("2026-08-01", "2026-08-09", ctx({ ajustes, especiales: new Set(["2026-08-05"]) }));
+    expect(c.tipo).toBe("precio");
+  });
+  it("el 20 % entre semana no junta días de antes y después de agosto", () => {
+    const total = precio("2026-07-30", "2026-08-31") as number;
+    const partes = (precio("2026-07-30", "2026-08-02") as number) + (precio("2026-08-03", "2026-08-30") as number) + (precio("2026-08-31", "2026-08-31") as number);
+    expect(total).toBe(partes);
+  });
+});

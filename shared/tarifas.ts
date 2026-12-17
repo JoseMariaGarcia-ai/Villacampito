@@ -443,15 +443,15 @@ export function cotizar(primero: string, ultimo: string, ctx: ContextoCotizacion
 
 /**
  * Estancia que cruza temporadas (decisión del dueño, 17/12/2026): cada día va
- * con la tarifa de SU temporada, con las mismas reglas que dentro de una:
- * - fin de semana: cada día vale su parte del pack de su temporada (viernes y
- *   sábado, la mitad del pack de 2 días; el domingo tras viernes y sábado, lo
- *   que va del pack de 2 al de 3), aunque el pack quede partido entre dos;
- * - agosto (solo semanas): su parte tiene que ser de semanas completas de lunes
- *   a lunes; 2 o más semanas, 20 % en esa parte;
- * - 2 o más días de lunes a jueves fuera de agosto: 20 % en esos días;
- * - un precio a mano sustituye la parte del día, como siempre.
- * Fuera de agosto, más de 7 días: a consultar (igual que en una temporada).
+ * con la tarifa de SU temporada y con las mismas reglas que dentro de una.
+ * La estancia se parte en tramos seguidos (antes de agosto, agosto, después):
+ * - un tramo de una sola temporada se cotiza igual que siempre (packs de fin
+ *   de semana, 20 % entre semana, precio y tope de semana, precios a mano);
+ * - un tramo que cruza temporadas: cada día su parte del pack o su precio
+ *   suelto de su temporada, 20 % en 2 o más días de lunes a jueves, y nunca
+ *   más que la semana más cara de sus temporadas;
+ * - agosto: semanas completas de lunes a lunes (2 o más, −20 %), salvo días
+ *   con precio a mano que se alquilan solos.
  */
 function cotizarVariasTemporadas(
   dias: string[],
@@ -460,50 +460,94 @@ function cotizarVariasTemporadas(
 ): Cotizacion {
   const ajustes = ctx.ajustes ?? SIN_AJUSTES;
   const precioAMano = (d: string) => ajustes.get(d)?.precio ?? null;
-  const fueraDeTabla = (d: string) => ctx.especiales.has(d) || !temporadaDe(d);
-  const tarifa = (d: string) => temporadaDe(d)!.precios;
   const consultar = (motivo: string): Cotizacion => ({ tipo: "consultar", motivo, ...base });
-  const n = dias.length;
-  const enAgosto = (d: string) => !fueraDeTabla(d) && tarifa(d).soloSemanas === true;
+  const esAgosto = (d: string) => temporadaDe(d)?.precios.soloSemanas === true;
+  const libreAMano = (d: string) =>
+    precioAMano(d) != null && (ctx.especiales.has(d) || !temporadaDe(d) || ajustes.get(d)?.minimo === 1);
+  // Los mínimos de días ya se comprobaron con la estancia entera: en cada tramo no cuentan
+  // (sí «se alquila solo»).
+  const ajustesTramo: AjustesDias = new Map(
+    Array.from(ajustes.entries()).map(([d, a]) => [d, { precio: a.precio, minimo: a.minimo === 1 ? 1 : null }])
+  );
+  const ctxTramo: ContextoCotizacion = { ...ctx, ajustes: ajustesTramo };
+
+  // Tramos seguidos de agosto / fuera de agosto.
+  const tramos: string[][] = [];
+  for (const d of dias) {
+    const ultimo = tramos[tramos.length - 1];
+    if (ultimo && esAgosto(ultimo[0]) === esAgosto(d)) ultimo.push(d);
+    else tramos.push([d]);
+  }
 
   let total = 0;
-  const entreSemana: number[] = [];
-
-  // Parte de agosto: semanas completas de lunes a lunes.
-  const agosto = dias.filter(enAgosto);
-  if (agosto.length) {
-    const p = tarifa(agosto[0]);
-    if (p.semana == null || diaSemana(agosto[0]) !== 1 || agosto.length % 7 !== 0) {
-      return { tipo: "no_disponible", motivo: TEXTO_SEMANAS_AGOSTO, ...base };
+  const partes: string[] = [];
+  for (const tramo of tramos) {
+    if (esAgosto(tramo[0])) {
+      if (tramo.every(libreAMano)) {
+        total += tramo.reduce((acc, d) => acc + precioAMano(d)!, 0);
+        partes.push(`${tramo.length} día${tramo.length === 1 ? "" : "s"} de agosto`);
+        continue;
+      }
+      const p = temporadaDe(tramo[0])!.precios;
+      if (p.semana == null || diaSemana(tramo[0]) !== 1 || tramo.length % 7 !== 0) {
+        return { tipo: "no_disponible", motivo: TEXTO_SEMANAS_AGOSTO, ...base };
+      }
+      const semanas = tramo.length / 7;
+      const bruto = tramo.reduce((acc, d) => acc + (precioAMano(d) ?? temporadaDe(d)!.precios.semana! / 7), 0);
+      total += semanas >= 2 ? bruto * (1 - DESCUENTO_SEMANAS_AGOSTO) : bruto;
+      partes.push(semanas === 1 ? "semana de agosto" : `${semanas} semanas de agosto (−${Math.round(DESCUENTO_SEMANAS_AGOSTO * 100)} %)`);
+      continue;
     }
-    const bruto = agosto.reduce((acc, d) => acc + (precioAMano(d) ?? tarifa(d).semana! / 7), 0);
-    total += agosto.length / 7 >= 2 ? bruto * (1 - DESCUENTO_SEMANAS_AGOSTO) : bruto;
+    const temporadas = new Set(tramo.filter((d) => !ctx.especiales.has(d) && temporadaDe(d)).map((d) => temporadaDe(d)!.precios));
+    if (temporadas.size <= 1) {
+      const c = cotizar(tramo[0], tramo[tramo.length - 1], ctxTramo);
+      if (c.tipo !== "precio") return { ...c, ...base };
+      total += c.importe;
+      partes.push(c.concepto);
+      continue;
+    }
+    const r = tramoVariasTemporadas(tramo, ctx);
+    if (typeof r === "string") return consultar(r);
+    total += r.importe;
+    partes.push(r.concepto);
   }
-  const resto = dias.filter((d) => !enAgosto(d));
-  if (resto.length > 7) return consultar("Para estancias de más de una semana, escríbenos y te damos precio.");
 
-  /** Valor de un día dentro de un pack: su parte, o la proporción de su precio a mano. */
+  total = Math.round(total);
+  if (total <= 0) return consultar("Escríbenos y te damos el precio.");
+  const n = dias.length;
+  const concepto = partes.length === 1 ? partes[0] : `${n} días: ${partes.join(" + ")}`;
+  return { tipo: "precio", importe: total, concepto, ...base };
+}
+
+/** Un tramo (fuera de agosto, como mucho 7 días) que cruza temporadas. Devuelve el motivo si no se puede. */
+function tramoVariasTemporadas(dias: string[], ctx: ContextoCotizacion): { importe: number; concepto: string } | string {
+  const ajustes = ctx.ajustes ?? SIN_AJUSTES;
+  const precioAMano = (d: string) => ajustes.get(d)?.precio ?? null;
+  const fueraDeTabla = (d: string) => ctx.especiales.has(d) || !temporadaDe(d);
+  const tarifa = (d: string) => temporadaDe(d)!.precios;
+  const n = dias.length;
+  if (n > 7) return "Para estancias de más de una semana, escríbenos y te damos precio.";
+
+  let total = 0;
+  let diferenciaAMano = 0;
+  const entreSemana: number[] = [];
+  /** Valor de un día con parte `parte`; un precio a mano la sustituye (en proporción si tiene precio suelto). */
   const valor = (d: string, parte: number): number => {
     const m = precioAMano(d);
     if (m == null) return parte;
     const suelto = precioSuelto(tarifa(d), diaSemana(d));
-    return suelto != null && suelto > 0 ? Math.round((m * parte) / suelto) : m;
+    const v = suelto != null && suelto > 0 ? Math.round((m * parte) / suelto) : m;
+    diferenciaAMano += v - parte;
+    return v;
   };
-  const seguidos = (i: number, k: number) => {
-    for (let j = i; j < i + k; j++) {
-      if (j >= dias.length || enAgosto(dias[j]) || fueraDeTabla(dias[j])) return false;
-      if (j > i && dias[j] !== sumarDias(dias[j - 1], 1)) return false;
-    }
+  const enTabla = (i: number, k: number) => {
+    for (let j = i; j < i + k; j++) if (j >= n || fueraDeTabla(dias[j])) return false;
     return true;
   };
   const mitad = (p: PreciosTemporada) => Math.round(p.finde2! / 2);
 
-  for (let i = 0; i < dias.length; ) {
+  for (let i = 0; i < n; ) {
     const d = dias[i];
-    if (enAgosto(d)) {
-      i++;
-      continue;
-    }
     const m = precioAMano(d);
     if (fueraDeTabla(d)) {
       total += m!;
@@ -511,17 +555,23 @@ function cotizarVariasTemporadas(
       continue;
     }
     const ds = diaSemana(d);
-    // Viernes a domingo (cada día con el pack de su temporada).
-    if (ds === 5 && seguidos(i, 3)) {
+    if (ds === 5 && enTabla(i, 3)) {
       const [v, sa, dom] = [tarifa(dias[i]), tarifa(dias[i + 1]), tarifa(dias[i + 2])];
       if (v.finde2 != null && sa.finde2 != null && dom.finde2 != null && dom.finde3 != null) {
-        total += valor(dias[i], mitad(v)) + valor(dias[i + 1], sa.finde2 - mitad(sa)) + valor(dias[i + 2], dom.finde3 - dom.finde2);
+        if (v === sa) {
+          // Viernes y sábado de la misma temporada: el domingo es lo que va del pack de 2 al de 3 de la suya.
+          total += valor(dias[i], mitad(v)) + valor(dias[i + 1], sa.finde2 - mitad(sa)) + valor(dias[i + 2], dom.finde3 - dom.finde2);
+        } else {
+          // Viernes de otra temporada: sábado y domingo, su pack de 2; el viernes, su precio suelto
+          // o lo que va del pack de 2 al de 3 en su temporada.
+          const sueltoV = precioSuelto(v, 5) ?? (v.finde3 != null ? v.finde3 - v.finde2 : mitad(v));
+          total += valor(dias[i], sueltoV) + valor(dias[i + 1], mitad(sa)) + valor(dias[i + 2], dom.finde2 - mitad(dom));
+        }
         i += 3;
         continue;
       }
     }
-    // Viernes y sábado, o sábado y domingo.
-    if ((ds === 5 || ds === 6) && seguidos(i, 2)) {
+    if ((ds === 5 || ds === 6) && enTabla(i, 2)) {
       const [a, b] = [tarifa(dias[i]), tarifa(dias[i + 1])];
       if (a.finde2 != null && b.finde2 != null) {
         total += valor(dias[i], mitad(a)) + valor(dias[i + 1], b.finde2 - mitad(b));
@@ -536,27 +586,31 @@ function cotizarVariasTemporadas(
         i++;
         continue;
       }
-      return consultar(
-        ds === 0
-          ? "En estas fechas el fin de semana se alquila entrando el viernes o el sábado: escríbenos y te ayudamos."
-          : "Para esas fechas el precio se da a medida: escríbenos por WhatsApp y te lo damos al momento."
-      );
+      return ds === 0 && tarifa(d).finde2 != null
+        ? "En estas fechas el fin de semana se alquila entrando el viernes o el sábado: escríbenos y te ayudamos."
+        : "Para esas fechas el precio se da a medida: escríbenos por WhatsApp y te lo damos al momento.";
     }
-    const v = m ?? suelto;
+    const v = valor(d, suelto);
     total += v;
     if (ds >= 1 && ds <= 4) entreSemana.push(v);
     i++;
   }
 
-  let concepto = `${n} días (cada día con su temporada)`;
+  let concepto = `${n} días`;
   if (entreSemana.length >= 2) {
-    total -= entreSemana.reduce((a, b) => a + b, 0) * DESCUENTO_ENTRE_SEMANA;
+    total -= Math.round(entreSemana.reduce((a, b) => a + b, 0) * DESCUENTO_ENTRE_SEMANA);
     concepto += ` (−${Math.round(DESCUENTO_ENTRE_SEMANA * 100)} % entre semana)`;
   }
-  if (agosto.length / 7 >= 2) concepto += ` (−${Math.round(DESCUENTO_SEMANAS_AGOSTO * 100)} % en las semanas de agosto)`;
-  total = Math.round(total);
-  if (total <= 0) return consultar("Escríbenos y te damos el precio.");
-  return { tipo: "precio", importe: total, concepto, ...base };
+  // Nunca más que la semana más cara de sus temporadas (más lo que cambien los precios a mano).
+  const semanas = dias.filter((d) => !fueraDeTabla(d)).map((d) => tarifa(d).semana).filter((x): x is number => x != null);
+  if (semanas.length && !dias.some(fueraDeTabla)) {
+    const tope = Math.max(...semanas) + diferenciaAMano;
+    if (total > tope) {
+      total = tope;
+      concepto = `${n} días (precio de semana)`;
+    }
+  }
+  return { importe: Math.round(total), concepto };
 }
 
 /* ── Tabla de tarifas de la web ── */
