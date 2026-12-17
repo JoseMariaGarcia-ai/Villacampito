@@ -88,6 +88,8 @@ export default function CalendarioReservas() {
   const [inicio, setInicio] = useState<string | null>(null);
   const [fin, setFin] = useState<string | null>(null);
   const [completo, setCompleto] = useState(false);
+  /** Día que se tocó para empezar: de él salen las ofertas de más días. */
+  const [ancla, setAncla] = useState<string | null>(null);
   const [formAbierto, setFormAbierto] = useState(false);
 
   const ocupados = useMemo(() => new Set(data?.ocupados ?? []), [data]);
@@ -194,6 +196,7 @@ export default function CalendarioReservas() {
       const lunes = lunesDeAgosto(dia);
       const entrada = lunes && !diasEntre(lunes, sumarDias(lunes, 6)).some((d) => ocupados.has(d)) ? lunes : dia;
       setInicio(entrada);
+      setAncla(dia);
       setFin(finPropuesto(entrada, especiales, ajustes, ocupados));
       setCompleto(false);
       return;
@@ -202,15 +205,28 @@ export default function CalendarioReservas() {
     setCompleto(true);
   };
 
-  // Oferta de más días: 2 o más días entre semana con descuento, o los precios del fin de semana.
-  const oferta = inicio && fin ? ofertaMasDias(inicio, fin, ctxCot) : null;
+  // Oferta de más días: 2 o más días entre semana con descuento, o los precios del
+  // fin de semana. Sale del día que se tocó y sigue a la vista mientras lo elegido
+  // sea ese día o una de sus opciones.
+  const ofertaAncla = ancla && inicio && fin ? ofertaMasDias(ancla, ancla, ctxCot, [inicio, fin]) : null;
+  const oferta =
+    ofertaAncla && ((inicio === ancla && fin === ancla) || ofertaAncla.opciones.some((o) => o.actual))
+      ? ofertaAncla
+      : inicio && fin
+        ? ofertaMasDias(inicio, fin, ctxCot)
+        : null;
   const elegirOpcion = (o: OpcionDias) => {
+    if (!ancla && inicio) setAncla(inicio);
     setInicio(o.primero);
     setFin(o.ultimo);
     setCompleto(true);
+    // Si la opción empieza en otro mes (un jueves día 1 → miércoles y jueves), se va a ese mes.
+    setAnio(Number(o.primero.slice(0, 4)));
+    setMes(Number(o.primero.slice(5, 7)));
   };
 
   const limpiar = () => {
+    setAncla(null);
     setInicio(null);
     setFin(null);
     setCompleto(false);

@@ -334,3 +334,24 @@ describe("revisión de Fable: cruces de temporada", () => {
     expect(total).toBe(partes);
   });
 });
+
+describe("tercera revisión: cruces", () => {
+  const precio = (a: string, b: string, extra = {}) => {
+    const c = cotizar(a, b, ctx(extra));
+    return c.tipo === "precio" ? c.importe : c.tipo;
+  };
+  it("viernes de abril + fin de semana de mayo 2027: el viernes es el tercer día de abril", () => {
+    expect(precio("2027-04-30", "2027-05-02")).toBe(1050 + 100);
+  });
+  it("domingo 2 de agosto pegado a agosto: motivo claro", () => {
+    const c = cotizar("2026-08-02", "2026-08-09", ctx());
+    expect(c.tipo).not.toBe("precio");
+    if (c.tipo !== "precio") expect(c.motivo).not.toMatch(/mínima es de 2 días/);
+    const d = cotizar("2026-07-26", "2026-08-03", ctx());
+    if (d.tipo !== "precio") expect(d.motivo).toMatch(/semanas completas/);
+  });
+  it("fecha especial con precio pegada a la semana de agosto", () => {
+    const ajustes = new Map([["2026-08-31", { precio: 700, minimo: null }]]);
+    expect(precio("2026-08-24", "2026-08-31", { ajustes, especiales: new Set(["2026-08-31"]) })).toBe(3500 + 700);
+  });
+});

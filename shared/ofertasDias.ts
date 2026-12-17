@@ -53,27 +53,49 @@ function opcion(primero: string, ultimo: string, etiqueta: string, ctx: Contexto
   };
 }
 
+/** ¿Lleva de verdad descuento? (más barato que cada día por separado). */
+function llevaDescuento(o: OpcionDias, ctx: ContextoCotizacion): boolean {
+  let suma = 0;
+  for (let k = 0; k < o.dias; k++) {
+    const d = sumarDias(o.primero, k);
+    const c = cotizar(d, d, ctx);
+    if (c.tipo !== "precio") return false;
+    suma += c.importe;
+  }
+  return o.importe < suma;
+}
+
 /**
- * Ofertas de más días para la estancia elegida (de `primero` a `ultimo`, ambos
- * incluidos). null si no hay nada que ofrecer.
+ * Ofertas de más días a partir de un día elegido (`primero` a `ultimo`, ambos
+ * incluidos). `actual` es lo que tiene elegido ahora (por defecto, eso mismo):
+ * así la oferta sigue a la vista cuando elige una de sus opciones.
+ * null si no hay nada que ofrecer.
  */
-export function ofertaMasDias(primero: string, ultimo: string, ctx: ContextoCotizacion): OfertaDias | null {
+export function ofertaMasDias(
+  primero: string,
+  ultimo: string,
+  ctx: ContextoCotizacion,
+  actual: [string, string] = [primero, ultimo]
+): OfertaDias | null {
   if (ultimo < primero) return null;
   const n = Math.round((Date.parse(ultimo) - Date.parse(primero)) / 86_400_000) + 1;
   const ds = diaSemana(primero);
-  const actual: [string, string] = [primero, ultimo];
 
-  // Un solo día de lunes a jueves: 2 y 3 días seguidos entre semana.
+  // Un solo día de lunes a jueves: 2 y 3 días seguidos entre semana que lo
+  // incluyan (primero los que empiezan ese día), solo si llevan el descuento.
   if (n === 1 && ds >= 1 && ds <= 4) {
     const opciones: OpcionDias[] = [];
-    for (let dias = 2; dias <= 3 && ds + dias - 1 <= 4; dias++) {
-      const o = opcion(primero, sumarDias(primero, dias - 1), `${dias} días (${listaDias(primero, dias)})`, ctx, actual);
-      if (o) opciones.push(o);
-    }
-    // Un jueves: miércoles y jueves.
-    if (!opciones.length && ds === 4) {
-      const o = opcion(sumarDias(primero, -1), primero, `2 días (${listaDias(sumarDias(primero, -1), 2)})`, ctx, actual);
-      if (o) opciones.push(o);
+    for (let dias = 2; dias <= 3; dias++) {
+      for (let atras = 0; atras < dias; atras++) {
+        const desde = sumarDias(primero, -atras);
+        const dsDesde = diaSemana(desde);
+        if (dsDesde < 1 || dsDesde + dias - 1 > 4) continue;
+        const o = opcion(desde, sumarDias(desde, dias - 1), `${dias} días (${listaDias(desde, dias)})`, ctx, actual);
+        if (o && llevaDescuento(o, ctx)) {
+          opciones.push(o);
+          break;
+        }
+      }
     }
     if (!opciones.length) return null;
     return {
@@ -104,6 +126,15 @@ export function ofertaMasDias(primero: string, ultimo: string, ctx: ContextoCoti
     };
   }
   return null;
+}
+
+/** Para FlavIA: solo las opciones con MÁS días que lo que ha pedido (vender más, nunca menos). */
+export function ofertaParaVenderMas(primero: string, ultimo: string, ctx: ContextoCotizacion): OfertaDias | null {
+  const o = ofertaMasDias(primero, ultimo, ctx);
+  if (!o) return null;
+  const n = Math.round((Date.parse(ultimo) - Date.parse(primero)) / 86_400_000) + 1;
+  const opciones = o.opciones.filter((x) => x.dias > n);
+  return opciones.length ? { ...o, opciones } : null;
 }
 
 /** La misma oferta en texto, para FlavIA. */

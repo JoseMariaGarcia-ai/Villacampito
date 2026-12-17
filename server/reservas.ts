@@ -251,7 +251,7 @@ export async function crearReservaYPago(d: DatosReserva): Promise<{ url: string;
       salida: cot.salida,
       dias: cot.dias.length,
       importeCent: Math.round(cot.importe * 100),
-      concepto: cot.concepto,
+      concepto: cot.concepto.slice(0, 100),
       aceptaNormas: true,
     });
     const id = Number((res[0] as any).insertId);
