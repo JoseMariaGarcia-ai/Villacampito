@@ -431,7 +431,9 @@ export async function confirmarPagoDeSesion(sesion: SesionCheckout): Promise<Res
     const filas = await db.select().from(reservas).where(eq(reservas.id, id)).limit(1);
     const r = filas[0];
     if (!r) return { reserva: null, conflicto: null };
-    if (r.stripeSessionId && r.stripeSessionId !== sesion.id) {
+    // Tiene que ser la sesión guardada en la reserva (la cuenta de Stripe puede
+    // tener cobros de otros negocios con un reservaId en sus datos).
+    if (r.stripeSessionId !== sesion.id) {
       console.error(`[Reservas] La sesión ${sesion.id} no es la de la reserva ${id}: no se confirma`);
       return { reserva: null, conflicto: null };
     }
@@ -617,9 +619,17 @@ async function reintentarConfirmacionesCliente() {
 
 /** Aviso de Stripe de pago caducado: se liberan los días. */
 export async function caducarReservaDeSesion(sesion: SesionCheckout) {
-  const id = Number(sesion.metadata?.reservaId ?? sesion.client_reference_id);
+  // Solo sesiones de la web (la cuenta de Stripe puede tener cobros de otros negocios):
+  // llevan reservaId en metadata y tienen que ser la sesión guardada en esa reserva.
+  if (!sesion.metadata?.reservaId) return;
+  const id = Number(sesion.metadata.reservaId);
   if (!Number.isFinite(id)) return;
-  await enExclusiva(() => liberarReserva(id, "expirada"));
+  await enExclusiva(async () => {
+    const db = await dbObligatoria();
+    const filas = await db.select({ sesion: reservas.stripeSessionId }).from(reservas).where(eq(reservas.id, id)).limit(1);
+    if (!filas[0] || filas[0].sesion !== sesion.id) return;
+    await liberarReserva(id, "expirada");
+  });
 }
 
 /**
