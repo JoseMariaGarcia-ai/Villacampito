@@ -75,8 +75,10 @@ Lo que haces tú (o Chrome) cuando esté listo:
 - [ ] Vrbo (panel de propietario) → Calendario → Importar/Exportar calendario → «Exportar»: copiar
       la dirección .ics y pegarla en el panel de la web, en el apartado de Vrbo → «Conectar».
 - [ ] Copiar la dirección «De la web a Vrbo» del panel y pegarla en Vrbo → «Importar calendario».
-- [ ] Dejar como está el calendario de Booking que ya importa Vrbo (así Vrbo sigue viendo las
-      reservas de Booking) y, en Booking, el de homeaway.es pasará a sobrar: la web ya hará de puente.
+- [ ] Dejar en Vrbo el calendario de Booking que ya importa (la web no le pasa a Vrbo las
+      reservas de Booking).
+- [ ] En Booking, el calendario de homeaway.es tiene «Falta importación»: pegar ahí la dirección
+      «Exportar» de Vrbo, para que Booking también vea las reservas de Vrbo.
 
 ## 4. Revisar y decidir
 - [x] Varios días entre semana: 20 % de descuento en esos días (decidido el 17/12/2026).
