@@ -203,6 +203,35 @@ export async function confirmarAlCliente(
   return { wa, email };
 }
 
+/**
+ * Reserva pagada que no se puede dar por buena (días ocupados entretanto o un
+ * importe que no cuadra): se le dice al cliente que su pago ha llegado y que el
+ * propietario le contacta, para que no se quede sin saber nada.
+ */
+export async function avisarClienteConflicto(r: DatosVale): Promise<{ wa: boolean; email: boolean }> {
+  const { enviarAvisoWhatsapp } = await import("./baileys.service");
+  const texto = [
+    `Hola ${r.nombre.trim().split(/\s+/)[0]}, hemos recibido tu pago de ${euros(r.importeCent / 100)} para Villa Campito (reserva ${localizador(r)}).`,
+    "Antes de confirmártela tenemos que revisar un detalle de las fechas. El propietario te escribe o te llama hoy mismo para dejarlo resuelto (cambiar de fechas o devolverte el pago, como prefieras).",
+    "Disculpa las molestias.",
+  ].join("\n\n");
+  const [wa, email] = await Promise.all([
+    enviarAvisoWhatsapp(r.telefono, texto, { guardarEnChat: true }).catch(() => false),
+    r.email
+      ? enviarCorreo({
+          para: [r.email],
+          asunto: `Hemos recibido tu pago · Villa Campito (${localizador(r)})`,
+          texto,
+          html: `<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.6">${texto
+            .split("\n\n")
+            .map((p) => `<p>${escaparHtml(p)}</p>`)
+            .join("")}</div>`,
+        })
+      : Promise.resolve(false),
+  ]);
+  return { wa, email };
+}
+
 /** Manda el aviso de una reserva pagada por correo y por WhatsApp. */
 export async function avisarReservaPagada(r: Reserva, extra?: string): Promise<{ correo: boolean; whatsapp: boolean }> {
   const lineas = lineasAviso(r);

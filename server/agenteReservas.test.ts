@@ -132,7 +132,10 @@ describe("FlavIA: presentación como asistente virtual", () => {
     expect(sinSaludoInicial("Holanda no, El Puerto.")).toBe("Holanda no, El Puerto.");
   });
   it("no repite la presentación si ya la dice", () => {
-    expect(conPresentacion("Soy FlavIA, dime.")).toBe("Soy FlavIA, dime.");
+    const yaPresentada = "Soy FlavIA, la asistente virtual de Villa Campito. Dime.";
+    expect(conPresentacion(yaPresentada)).toBe(yaPresentada);
+    // Con el nombre pero sin decir que es una asistente virtual, se presenta (ley).
+    expect(conPresentacion("Claro, FlavIA te ayuda.")).toContain("asistente virtual");
   });
   it("las instrucciones dicen que es asistente virtual y dan la web", () => {
     expect(INSTRUCCIONES_AGENTE).toContain("asistente virtual");
@@ -199,5 +202,27 @@ describe("FlavIA: bordes de la presentación", () => {
     expect(conPresentacion("Hola, Mañana te digo el precio.")).toBe(`${PRESENTACION} Mañana te digo el precio.`);
     expect(conPresentacion("Hola, Villa Campito tiene piscina.")).toBe(`${PRESENTACION} Villa Campito tiene piscina.`);
     expect(conPresentacion("¡Hola de nuevo! Te cuento.")).toBe(`${PRESENTACION} Te cuento.`);
+  });
+});
+
+describe("FlavIA: el cliente tiene que confirmar el resumen", () => {
+  const condiciones = "La reserva es firme y no hay devolución. Normas: https://villacampito.com/#normas";
+  const julio = { primerDia: "2027-07-05", ultimoDia: "2027-07-07", importe: 1550 };
+  const resumen = `Del 5 al 8 de julio, 4 personas, 1.550 €. ${condiciones} ¿Lo confirmas?`;
+  const con = (respuesta: string) => [{ role: "assistant" as const, content: resumen }, { role: "user" as const, content: respuesta }];
+  it("un sí claro vale", () => {
+    for (const r of ["sí", "Sí, adelante", "vale", "ok", "perfecto, resérvala", "👍", "Sí, ¿cómo pago?"]) {
+      expect(confirmoEsteResumen(con(r), julio), r).toBe(true);
+    }
+  });
+  it("dudas, negativas o cambios no valen", () => {
+    for (const r of ["No, déjalo, me lo pienso", "sí pero cambia a 6 personas", "¿y si es del 6?", "vale, luego te digo", "espera"]) {
+      expect(confirmoEsteResumen(con(r), julio), r).toBe(false);
+    }
+  });
+  it("personas distintas o un día tomado por precio no valen", () => {
+    expect(faltaEnElResumen(con("sí"), { ...julio, personas: 6 })).toMatch(/personas/);
+    const sinEuros = `Del 5 al 8 de julio. Total 1550. ${condiciones}`;
+    expect(confirmoEsteResumen([{ role: "assistant", content: sinEuros }, { role: "user", content: "sí" }], julio)).toBe(false);
   });
 });

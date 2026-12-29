@@ -22,7 +22,11 @@ import {
   getLastInboundMessageId,
   existsMessageWithWaId,
   getConversationByPhone,
+  respuestasIAHoy,
+  mensajesSinRespuesta,
+  pausarIAPorTelefono,
 } from "./whatsapp.db";
+import { avisarDueno } from "./avisosReserva";
 import { esChatIndividual, telefonoDelChat } from "./whatsappUtil";
 import {
   MINUTOS_PAUSA_HUMANA,
@@ -726,9 +730,12 @@ async function procesarMensaje(msg: any, type: string) {
 
   // «notify» = en directo; «append» = recibido mientras el servidor estaba
   // desconectado (despliegue o corte): se atiende si es reciente.
-  if (type !== "notify") {
+  if (type !== "notify" && type !== "append") return;
+  {
+    // También los «notify»: tras un corte largo pueden llegar mensajes de hace horas.
     const ts = segundosDelMensaje(msg);
-    if (type !== "append" || !ts || Date.now() - ts * 1000 > RESPONDER_RECIBIDOS_SIN_CONEXION_MS) return;
+    if (type === "append" && !ts) return;
+    if (ts && Date.now() - ts * 1000 > RESPONDER_RECIBIDOS_SIN_CONEXION_MS) return;
   }
 
   const body = textoDelMensaje(msg.message);
@@ -759,8 +766,14 @@ async function procesarMensaje(msg: any, type: string) {
 
 /* Una respuesta de la IA a la vez por conversación. */
 const colaPorChat = new Map<string, Promise<void>>();
+/** Intentos de contestar a cada mensaje del cliente (para el repaso de respuestas perdidas). */
+const intentosPorMensaje = new Map<number, number>();
+/** Tope de respuestas de la IA por conversación y día (evita un gasto sin límite). */
+const MAX_RESPUESTAS_IA_DIA = 40;
+const topeAvisado = new Set<number>();
 
 function encolarRespuesta(jid: string, conversationId: number, mensajeId: number | null, body: string) {
+  if (mensajeId != null) intentosPorMensaje.set(mensajeId, (intentosPorMensaje.get(mensajeId) ?? 0) + 1);
   const anterior = colaPorChat.get(jid) ?? Promise.resolve();
   const siguiente: Promise<void> = anterior
     .then(() => responderConIA(jid, conversationId, mensajeId, body))
@@ -769,6 +782,36 @@ function encolarRespuesta(jid: string, conversationId: number, mensajeId: number
       if (colaPorChat.get(jid) === siguiente) colaPorChat.delete(jid);
     });
   colaPorChat.set(jid, siguiente);
+}
+
+/**
+ * Repaso de respuestas perdidas (un despliegue durante la espera, Claude caído,
+ * WhatsApp desconectado al enviar): los mensajes de los últimos 30 minutos que
+ * siguen sin respuesta se vuelven a poner en cola, como mucho 2 veces cada uno;
+ * si aun así no salen, se avisa al dueño.
+ */
+const avisadosSinRespuesta = new Set<number>();
+export async function repasarMensajesSinRespuesta(): Promise<void> {
+  if (connectionStatus !== "open") return;
+  const pendientes = await mensajesSinRespuesta(60_000, RESPONDER_RECIBIDOS_SIN_CONEXION_MS);
+  for (const p of pendientes) {
+    if (colaPorChat.has(p.jid)) continue;
+    const intentos = intentosPorMensaje.get(p.mensajeId) ?? 0;
+    if (intentos < 2) {
+      encolarRespuesta(p.jid, p.conversationId, p.mensajeId, p.body);
+      continue;
+    }
+    if (avisadosSinRespuesta.has(p.mensajeId)) continue;
+    // Si la IA está en pausa o apagada, no es un fallo: lo lleva una persona.
+    const conv = await getConversationByJid(p.jid);
+    if (!conv || !conv.aiEnabled || !(await getAiGlobalEnabled()) || iaEnPausa(conv.aiPausedUntil)) continue;
+    if ((await respuestasIAHoy(p.conversationId)) >= MAX_RESPUESTAS_IA_DIA) continue;
+    avisadosSinRespuesta.add(p.mensajeId);
+    await avisarDueno("Un mensaje de WhatsApp se ha quedado sin respuesta", [
+      `FlavIA no ha podido contestar a ${conv.phone ?? p.jid.split("@")[0]}: «${p.body.slice(0, 200)}».`,
+      "Contesta tú desde el panel → WhatsApp o desde el móvil.",
+    ]).catch(() => false);
+  }
 }
 
 /** ¿Sigue siendo este el último mensaje del cliente y puede contestar la IA? */
@@ -791,6 +834,17 @@ async function puedeContestar(jid: string, conversationId: number, mensajeId: nu
 async function responderConIA(jid: string, conversationId: number, mensajeId: number | null, body: string) {
   await esperar(ESPERA_AGRUPAR_MS);
   if (!(await puedeContestar(jid, conversationId, mensajeId))) return;
+  if ((await respuestasIAHoy(conversationId)) >= MAX_RESPUESTAS_IA_DIA) {
+    console.warn(`[Baileys] Tope de ${MAX_RESPUESTAS_IA_DIA} respuestas de la IA hoy en ${jid}: contesta una persona`);
+    if (!topeAvisado.has(conversationId)) {
+      topeAvisado.add(conversationId);
+      await avisarDueno("FlavIA ha dejado de contestar en un chat", [
+        `La conversación ${jid.split("@")[0]} ha llegado hoy a ${MAX_RESPUESTAS_IA_DIA} respuestas de la IA y FlavIA deja de contestar ahí hasta mañana.`,
+        "Míralo en el panel → WhatsApp y contesta tú si hace falta.",
+      ]).catch(() => false);
+    }
+    return;
+  }
 
   let respuesta: RespuestaIA;
   try {
@@ -858,6 +912,8 @@ async function registrarMensajeHumanoDesdeMovil(msg: any, tipo: string) {
     const conversation = await getOrCreateConversation(jid!, undefined, telefono ?? undefined);
     const texto = textoDelMensaje(msg.message);
     await pauseConversationAi(conversation.id, MINUTOS_PAUSA_HUMANA);
+    // El mismo cliente puede tener otra conversación con otro identificador de WhatsApp.
+    if (conversation.phone) await pausarIAPorTelefono(conversation.phone, MINUTOS_PAUSA_HUMANA).catch(() => undefined);
     try {
       await saveMessage(conversation.id, "outbound_manual", texto, msg.key.id ?? undefined);
     } catch (err) {

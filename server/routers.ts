@@ -54,13 +54,13 @@ async function conErroresDeReserva<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
-/** Como mucho 12 intentos de reserva por conexión y hora (que nadie aparte todo el calendario). */
+/** Como mucho 6 intentos de reserva por conexión y hora (que nadie aparte todo el calendario). */
 const reservasPorIp = new Map<string, number[]>();
 function limitarReservasPorIp(ip: string | undefined) {
   const clave = ip || "desconocida";
   const ahora = Date.now();
   const recientes = (reservasPorIp.get(clave) ?? []).filter((t) => ahora - t < 60 * 60_000);
-  if (recientes.length >= 12) {
+  if (recientes.length >= 6) {
     reservasPorIp.set(clave, recientes);
     throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "Demasiados intentos. Escríbenos por WhatsApp y te ayudamos." });
   }
@@ -245,6 +245,7 @@ export const appRouter = router({
           personas: z.number({ message: "Elige cuántas personas sois" }).int().min(1).max(8, "Máximo 8 personas"),
           aceptaNormas: z.boolean().refine((v) => v === true, "Tienes que aceptar las normas de la casa"),
           importeVisto: z.number().min(0).max(100_000),
+          codigoAnterior: z.string().regex(/^[0-9a-f]{32}$/).nullish(),
         })
       )
       .mutation(async ({ input, ctx }) => {

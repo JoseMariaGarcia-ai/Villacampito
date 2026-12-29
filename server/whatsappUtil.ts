@@ -75,8 +75,14 @@ export function prepararHistorialClaude(historial: MensajeClaude[], entrante: st
   const limpio = historial.filter((m) => m.content && m.content.trim());
   while (limpio.length && limpio[0].role !== "user") limpio.shift();
   const ultimo = limpio[limpio.length - 1];
-  if (!ultimo || ultimo.role !== "user" || ultimo.content.trim() !== entrante.trim()) {
-    limpio.push({ role: "user", content: entrante });
+  if (ultimo?.role === "user" && ultimo.content.trim() === entrante.trim()) return limpio;
+  // El mensaje ya está guardado, pero detrás hay un saliente automático (p. ej. un
+  // vale): se mueve al final en vez de repetirlo.
+  const ultimoDelCliente = [...limpio].reverse().find((m) => m.role === "user");
+  if (ultimoDelCliente && ultimoDelCliente.content.trim() === entrante.trim()) {
+    limpio.splice(limpio.lastIndexOf(ultimoDelCliente), 1);
   }
+  limpio.push({ role: "user", content: entrante });
+  while (limpio.length && limpio[0].role !== "user") limpio.shift();
   return limpio;
 }

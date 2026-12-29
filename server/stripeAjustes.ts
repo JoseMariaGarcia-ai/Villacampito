@@ -11,6 +11,21 @@ import { sufijoQueCabe } from "./stripe";
 
 const API = "https://api.stripe.com/v1";
 const CLAVE_SECRETO = "stripe_webhook_secret";
+const CLAVE_ULTIMO_AVISO = "stripe_ultimo_aviso";
+const CLAVE_ID_AVISO = "stripe_webhook_id";
+
+async function db0Guardar(clave: string, valor: string) {
+  const db = await getDb();
+  if (!db) return;
+  await db.insert(configuracion).values({ clave, valor }).onDuplicateKeyUpdate({ set: { valor } });
+}
+
+async function idAvisoGuardado(): Promise<string | null> {
+  const db = await getDb();
+  if (!db) return null;
+  const f = await db.select({ valor: configuracion.valor }).from(configuracion).where(eq(configuracion.clave, CLAVE_ID_AVISO)).limit(1);
+  return f[0]?.valor ?? null;
+}
 export const EVENTOS_WEBHOOK = [
   "checkout.session.completed",
   "checkout.session.async_payment_succeeded",
@@ -28,6 +43,25 @@ let secretoEnMemoria: { valor: string | null; hasta: number } | null = null;
 export async function secretoWebhookStripe(): Promise<string | null> {
   const env = process.env.STRIPE_WEBHOOK_SECRET?.trim();
   if (env) return env;
+  return secretoGuardado();
+}
+
+/** Todos los secretos válidos (variable y guardado en la base): vale la firma con cualquiera. */
+export async function secretosWebhookStripe(): Promise<string[]> {
+  const env = process.env.STRIPE_WEBHOOK_SECRET?.trim();
+  const guardado = await secretoGuardado().catch(() => null);
+  return Array.from(new Set([env, guardado].filter((x): x is string => !!x)));
+}
+
+/** Apunta la hora del último aviso de Stripe con firma válida (se ve en el panel). */
+export async function apuntarAvisoStripe(): Promise<void> {
+  const db = await getDb();
+  if (!db) return;
+  const valor = new Date().toISOString();
+  await db.insert(configuracion).values({ clave: CLAVE_ULTIMO_AVISO, valor }).onDuplicateKeyUpdate({ set: { valor } });
+}
+
+async function secretoGuardado(): Promise<string | null> {
   if (secretoEnMemoria && secretoEnMemoria.hasta > Date.now()) return secretoEnMemoria.valor;
   const db = await getDb();
   if (!db) return null;
@@ -75,7 +109,7 @@ export type EstadoStripe = {
   clave: boolean;
   modo: "real" | "pruebas" | null;
   cuenta: { nombre: string | null; cobrosActivos: boolean; pagosActivos: boolean; datosCompletos: boolean; extracto: string | null } | null;
-  aviso: { enStripe: boolean; activo: boolean; eventosCompletos: boolean; secreto: "variable" | "panel" | null };
+  aviso: { enStripe: boolean; activo: boolean; eventosCompletos: boolean; secreto: "variable" | "panel" | null; ultimo: string | null };
   error: string | null;
 };
 
@@ -87,9 +121,14 @@ export async function estadoStripe(): Promise<EstadoStripe> {
     clave: !!clave,
     modo: !clave ? null : /^(sk|rk)_live_/.test(clave) ? "real" : "pruebas",
     cuenta: null,
-    aviso: { enStripe: false, activo: false, eventosCompletos: false, secreto },
+    aviso: { enStripe: false, activo: false, eventosCompletos: false, secreto, ultimo: null },
     error: null,
   };
+  const db = await getDb();
+  if (db) {
+    const f = await db.select({ valor: configuracion.valor }).from(configuracion).where(eq(configuracion.clave, CLAVE_ULTIMO_AVISO)).limit(1).catch(() => []);
+    estado.aviso.ultimo = f[0]?.valor ?? null;
+  }
   if (!clave) return estado;
   try {
     const c = await stripe<any>("GET", "/account");
@@ -133,11 +172,13 @@ export async function estadoStripe(): Promise<EstadoStripe> {
 export async function crearWebhookStripe(): Promise<{ ok: boolean; creado: boolean; error?: string }> {
   try {
     const existentes = await endpointsDeLaWeb();
-    const tenemosSecreto = !!(await secretoWebhookStripe());
+    // Solo se da por bueno si el aviso existente es el que creó el panel (su id
+    // guardado): con un secreto de otro aviso, las firmas no valdrían.
+    const idGuardado = await idAvisoGuardado();
     const bueno = existentes.find(
-      (e) => e.status === "enabled" && EVENTOS_WEBHOOK.every((ev) => e.enabled_events.includes(ev))
+      (e) => e.id === idGuardado && e.status === "enabled" && EVENTOS_WEBHOOK.every((ev) => e.enabled_events.includes(ev))
     );
-    if (bueno && tenemosSecreto) return { ok: true, creado: false };
+    if (bueno && (await secretoGuardado())) return { ok: true, creado: false };
     if (process.env.STRIPE_WEBHOOK_SECRET?.trim() && existentes.length) {
       return {
         ok: false,
@@ -152,6 +193,7 @@ export async function crearWebhookStripe(): Promise<{ ok: boolean; creado: boole
     const nuevo = await stripe<{ id: string; secret?: string }>("POST", "/webhook_endpoints", cuerpo);
     if (!nuevo.secret) throw new Error("Stripe no ha devuelto el secreto del aviso");
     await guardarSecreto(nuevo.secret);
+    await db0Guardar(CLAVE_ID_AVISO, nuevo.id);
     // Los avisos anteriores a la misma dirección sobran (no tenemos su secreto).
     for (const viejo of existentes) {
       await stripe("DELETE", `/webhook_endpoints/${encodeURIComponent(viejo.id)}`).catch((err) =>

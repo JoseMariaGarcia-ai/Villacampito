@@ -1,4 +1,4 @@
-import { eq, desc, asc, like, and, gte, sql as rawSql } from "drizzle-orm";
+import { eq, desc, asc, like, and, gte, notInArray, sql as rawSql } from "drizzle-orm";
 import { getDb } from "./db";
 import { normalizarTelefono } from "./whatsappUtil";
 import { corregirTarifas } from "./tarifasConocimiento";
@@ -213,7 +213,15 @@ export async function getLastInboundMessageId(conversationId: number): Promise<n
   const rows = await db
     .select({ id: whatsappMessages.id })
     .from(whatsappMessages)
-    .where(and(eq(whatsappMessages.conversationId, conversationId), eq(whatsappMessages.role, "inbound")))
+    .where(
+      and(
+        eq(whatsappMessages.conversationId, conversationId),
+        eq(whatsappMessages.role, "inbound"),
+        // Un adjunto suelto (sticker, foto sin pie…) no responde a nada: no deja
+        // sin contestar el texto que el cliente acaba de escribir.
+        notInArray(whatsappMessages.body, ETIQUETAS_ADJUNTO)
+      )
+    )
     .orderBy(desc(whatsappMessages.id))
     .limit(1);
   return rows[0]?.id ?? null;
@@ -285,6 +293,71 @@ export async function existsMessageWithWaId(waMessageId: string): Promise<boolea
   return rows.length > 0;
 }
 
+/** Etiquetas con las que se guardan los adjuntos sin texto. */
+export const ETIQUETAS_ADJUNTO = ["[imagen]", "[vídeo]", "[audio]", "[documento]", "[sticker]", "[ubicación]", "[contacto]"];
+
+/** Lo que escribe el cliente, tal como lo ve la IA: sin la marca del propietario y recortado. */
+export function textoDelClienteParaIA(body: string | null | undefined): string {
+  const t = String(body ?? "").replace(/\[\s*mensaje del propietario\s*\]/gi, "[texto del cliente]");
+  return t.length > 2000 ? `${t.slice(0, 2000)}… (mensaje recortado)` : t;
+}
+
+/** Respuestas de la IA en esta conversación desde las 00:00 (para el tope diario). */
+export async function respuestasIAHoy(conversationId: number): Promise<number> {
+  const db = await getDb();
+  if (!db) return 0;
+  const filas = await db
+    .select({ n: rawSql<number>`COUNT(*)` })
+    .from(whatsappMessages)
+    .where(
+      and(
+        eq(whatsappMessages.conversationId, conversationId),
+        eq(whatsappMessages.role, "outbound_ai"),
+        rawSql`${whatsappMessages.createdAt} >= CURDATE()`
+      )
+    );
+  return Number(filas[0]?.n ?? 0);
+}
+
+/**
+ * Conversaciones cuyo último mensaje es del cliente (texto, no un adjunto suelto),
+ * de entre `minMs` y `maxMs` de antigüedad: posibles respuestas perdidas.
+ */
+export async function mensajesSinRespuesta(minMs: number, maxMs: number): Promise<Array<{ jid: string; conversationId: number; mensajeId: number; body: string }>> {
+  const db = await getDb();
+  if (!db) return [];
+  const convs = await db
+    .select({ id: whatsappConversations.id, jid: whatsappConversations.jid })
+    .from(whatsappConversations)
+    .where(rawSql`${whatsappConversations.lastMessageAt} >= DATE_SUB(NOW(), INTERVAL ${Math.ceil(maxMs / 60000)} MINUTE)`)
+    .limit(50);
+  const lista: Array<{ jid: string; conversationId: number; mensajeId: number; body: string }> = [];
+  for (const c of convs) {
+    const ultimos = await db
+      .select()
+      .from(whatsappMessages)
+      .where(eq(whatsappMessages.conversationId, c.id))
+      .orderBy(desc(whatsappMessages.id))
+      .limit(1);
+    const m = ultimos[0];
+    if (!m || m.role !== "inbound" || !m.body || ETIQUETAS_ADJUNTO.includes(m.body)) continue;
+    const edad = Date.now() - new Date(m.createdAt).getTime();
+    if (edad < minMs || edad > maxMs) continue;
+    lista.push({ jid: c.jid, conversationId: c.id, mensajeId: m.id, body: m.body });
+  }
+  return lista;
+}
+
+/** Pausa la IA en todas las conversaciones de un teléfono. */
+export async function pausarIAPorTelefono(phone: string, minutos: number): Promise<void> {
+  const db = await getDb();
+  if (!db || !phone) return;
+  await db
+    .update(whatsappConversations)
+    .set({ aiPausedUntil: rawSql`DATE_ADD(NOW(), INTERVAL ${minutos} MINUTE)` as any })
+    .where(eq(whatsappConversations.phone, phone));
+}
+
 /** Returns last N messages formatted for Claude's messages array. */
 export async function getMessagesForClaude(
   conversationId: number,
@@ -295,7 +368,12 @@ export async function getMessagesForClaude(
   // tome como dicho por ella (ver agenteReservas.ts).
   return msgs.map((m) => ({
     role: m.role === "inbound" ? "user" : "assistant",
-    content: m.role === "outbound_manual" && m.body?.trim() ? `${PREFIJO_PROPIETARIO}${m.body}` : m.body,
+    content:
+      m.role === "outbound_manual" && m.body?.trim()
+        ? `${PREFIJO_PROPIETARIO}${m.body}`
+        : m.role === "inbound"
+          ? textoDelClienteParaIA(m.body)
+          : m.body,
   }));
 }
 

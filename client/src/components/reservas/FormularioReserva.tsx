@@ -44,8 +44,24 @@ export default function FormularioReserva({ abierto, onCerrar, cotizacion, pagoO
   };
 
   const utils = trpc.useUtils();
+  const CLAVE_INTENTO = "villacampito-intento-reserva";
+  const intentoAnterior = (): string | null => {
+    try {
+      const c = sessionStorage.getItem(CLAVE_INTENTO);
+      return c && /^[0-9a-f]{32}$/.test(c) ? c : null;
+    } catch {
+      return null;
+    }
+  };
   const crear = trpc.reservas.crear.useMutation({
-    onSuccess: ({ url }) => {
+    onSuccess: ({ url, codigo }) => {
+      // Si vuelve atrás desde el pago y lo intenta otra vez (p. ej. corrigiendo
+      // el correo), el servidor cierra este intento para que no le bloquee sus días.
+      try {
+        sessionStorage.setItem(CLAVE_INTENTO, codigo);
+      } catch {
+        /* sin almacenamiento: no pasa nada */
+      }
       window.location.href = url;
     },
     onError: (e) => {
@@ -80,6 +96,7 @@ export default function FormularioReserva({ abierto, onCerrar, cotizacion, pagoO
       personas: Number(personas),
       aceptaNormas: true,
       importeVisto: cotizacion.importe,
+      codigoAnterior: intentoAnterior(),
     });
   };
 

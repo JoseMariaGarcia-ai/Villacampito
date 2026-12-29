@@ -44,6 +44,17 @@ export function esIdPropio(id: string | null | undefined): boolean {
 
 /** Texto del mensaje (o una etiqueta si es un adjunto); vacío si no es un mensaje de verdad. */
 export function textoDelMensaje(message: Record<string, any> | null | undefined): string {
+  // Mensajes envueltos: temporales, «ver una vez», documento con pie…
+  for (let i = 0; i < 4 && message; i++) {
+    const dentro =
+      message.ephemeralMessage?.message ||
+      message.viewOnceMessage?.message ||
+      message.viewOnceMessageV2?.message ||
+      message.viewOnceMessageV2Extension?.message ||
+      message.documentWithCaptionMessage?.message;
+    if (!dentro) break;
+    message = dentro;
+  }
   if (!message) return "";
   const texto =
     message.conversation ||

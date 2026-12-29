@@ -16,7 +16,7 @@ import {
 } from "../reservas";
 import { serveStatic, setupVite } from "./vite";
 import { storagePut, UPLOADS_DIR } from "../storage";
-import { startBaileys, startCampaignProcessor } from "../baileys.service";
+import { startBaileys, startCampaignProcessor, repasarMensajesSinRespuesta } from "../baileys.service";
 import multer from "multer";
 import mysql, { type Connection } from "mysql2/promise";
 
@@ -175,6 +175,12 @@ async function runMigrations() {
         if (err?.code !== "ER_DUP_FIELDNAME") throw err;
       }
     }
+    // Conversación de WhatsApp desde la que la preparó FlavIA.
+    try {
+      await conn.execute("ALTER TABLE `reservas` ADD COLUMN `conversacionWa` INT NULL");
+    } catch (err: any) {
+      if (err?.code !== "ER_DUP_FIELDNAME") throw err;
+    }
     await conn.execute(`CREATE TABLE IF NOT EXISTS \`reservaDias\` (
       \`fecha\` VARCHAR(10) NOT NULL PRIMARY KEY,
       \`reservaId\` INT NOT NULL,
@@ -282,21 +288,28 @@ async function startServer() {
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("X-Frame-Options", "SAMEORIGIN");
     res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+    if (process.env.NODE_ENV === "production") res.setHeader("Strict-Transport-Security", "max-age=31536000");
     next();
   });
   // Aviso de Stripe: necesita el cuerpo tal cual para comprobar la firma,
   // así que va ANTES de express.json().
   app.post("/api/stripe/webhook", express.raw({ type: "*/*", limit: "1mb" }), async (req, res) => {
-    const { secretoWebhookStripe } = await import("../stripeAjustes");
-    const secreto = await secretoWebhookStripe().catch(() => null);
+    const { secretosWebhookStripe, apuntarAvisoStripe } = await import("../stripeAjustes");
+    const secretos = await secretosWebhookStripe().catch(() => [] as string[]);
     const cuerpo = Buffer.isBuffer(req.body) ? req.body.toString("utf8") : "";
-    if (!secreto || !firmaWebhookValida(cuerpo, req.headers["stripe-signature"] as string | undefined, secreto)) {
+    const firma = req.headers["stripe-signature"] as string | undefined;
+    if (!secretos.some((s) => firmaWebhookValida(cuerpo, firma, s))) {
       res.status(400).json({ error: "Firma no válida" });
       return;
     }
+    apuntarAvisoStripe().catch(() => undefined);
     try {
       const evento = JSON.parse(cuerpo);
       const sesion = evento?.data?.object;
+      if (!sesion || typeof sesion !== "object") {
+        res.json({ received: true });
+        return;
+      }
       if (evento?.type === "checkout.session.completed" || evento?.type === "checkout.session.async_payment_succeeded") {
         await confirmarPagoDeSesion(sesion);
       } else if (evento?.type === "checkout.session.expired") {
@@ -443,9 +456,14 @@ async function startServer() {
     startCampaignProcessor();
     // Reservas: fechas especiales por defecto y repaso de las no pagadas.
     sembrarFechasEspeciales().catch((err) => console.error("[Reservas] Fechas especiales:", err));
+    // Repaso de las no pagadas: también al poco de arrancar (no esperar 5 minutos).
+    const repasar = () => repasarReservasPendientes().catch((err) => console.error("[Reservas] Repaso:", err));
+    setTimeout(repasar, 60_000);
+    setInterval(repasar, 5 * 60_000);
+    // Mensajes de WhatsApp que se han quedado sin respuesta (p. ej. por un despliegue).
     setInterval(() => {
-      repasarReservasPendientes().catch((err) => console.error("[Reservas] Repaso:", err));
-    }, 5 * 60_000);
+      repasarMensajesSinRespuesta().catch((err) => console.error("[Baileys] Repaso de mensajes sin respuesta:", err));
+    }, 60_000);
     // Calendario de Booking: al arrancar (con margen) y cada 15 minutos.
     const leerBooking = () =>
       import("../sincronizacionBooking")

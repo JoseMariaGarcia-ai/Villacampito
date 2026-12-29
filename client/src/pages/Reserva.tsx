@@ -33,12 +33,14 @@ export default function Reserva() {
     }
   }, [cancelada, codigo]);
 
+  const montadaEn = useRef(Date.now());
   const estado = trpc.reservas.estado.useQuery(
     { codigo, sessionId },
     {
       enabled: /^[0-9a-f]{32}$/.test(codigo) && (!cancelada || cancelar.isSuccess || cancelar.isError),
       // Mientras el pago se confirma, se vuelve a mirar cada 3 s.
-      refetchInterval: (q) => (q.state.data?.estado === "pendiente" ? 3000 : false),
+      // Pasado el primer minuto se espacia (no tiene sentido preguntar a Stripe cada 3 s).
+      refetchInterval: (q) => (q.state.data?.estado === "pendiente" ? (Date.now() - montadaEn.current > 60_000 ? 30_000 : 3000) : false),
       retry: 1,
     }
   );
@@ -86,8 +88,16 @@ export default function Reserva() {
           <div className="pt-6">
             <h1 className="font-heading text-xl font-bold text-[oklch(0.28_0.07_245)]">Pago recibido</h1>
             <p className="mt-3 text-sm text-[oklch(0.4_0.01_250)]">
-              Hemos recibido tu pago, pero esas fechas se han ocupado mientras pagabas. Te llamamos enseguida para
-              solucionarlo (cambiar las fechas o devolverte el dinero).
+              Hemos recibido tu pago, pero tenemos que revisar un detalle de la reserva antes de confirmártela. Te
+              escribimos o te llamamos hoy mismo para solucionarlo (cambiar las fechas o devolverte el dinero).
+            </p>
+            <a href={`https://wa.me/${WHATSAPP_VILLA}`} className="underline text-sm mt-4 inline-block">Escríbenos por WhatsApp</a>
+          </div>
+        ) : r.estado === "anulada" ? (
+          <div className="pt-6">
+            <h1 className="font-heading text-xl font-bold text-[oklch(0.28_0.07_245)]">Reserva anulada</h1>
+            <p className="mt-3 text-sm text-[oklch(0.4_0.01_250)]">
+              Esta reserva se ha anulado. Si tienes cualquier duda sobre ella o sobre el pago, escríbenos.
             </p>
             <a href={`https://wa.me/${WHATSAPP_VILLA}`} className="underline text-sm mt-4 inline-block">Escríbenos por WhatsApp</a>
           </div>

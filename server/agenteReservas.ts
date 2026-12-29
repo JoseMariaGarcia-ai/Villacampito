@@ -213,6 +213,17 @@ function contieneNumero(t: string, n: number): boolean {
   return formas.some((f) => new RegExp(`(^|[^\\d,.])${f}(,00)?([^\\d]|$)`).test(t));
 }
 
+/** ¿Aparece el importe con «€» o «euros» al lado (para no tomar un día por un precio)? */
+function contieneImporte(t: string, n: number): boolean {
+  const formas = Number.isInteger(n)
+    ? [String(n)]
+    : [n.toFixed(2).replace(".", ","), n.toFixed(2).replace(".", "\\."), String(n).replace(".", ",")];
+  return formas.some(
+    (f) =>
+      new RegExp(`(^|[^\\d,.])${f}(,00)?\\s*(€|euros?)`).test(t) || new RegExp(`€\\s*${f}(,00)?([^\\d]|$)`).test(t)
+  );
+}
+
 const MESES_TEXTO = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
 
 /** ¿Aparece el mes de la fecha (por su nombre o como «/7», «/07», «-07-»)? */
@@ -228,26 +239,60 @@ function contieneMes(t: string, fecha: string): boolean {
  * ya un enlace de pago. Así un «sí» solo vale para lo que el cliente ha visto.
  * Devuelve null si vale, o lo que le falta al resumen (para que la IA lo corrija).
  */
+/** Palabra entera (con letras acentuadas: \b no sirve con «sí»). */
+const palabra = (alternativas: string) => new RegExp(`(?<![\\p{L}\\p{N}])(${alternativas})(?![\\p{L}\\p{N}])`, "iu");
+/** Respuestas que confirman sin dudas («sí», «vale», «adelante, resérvala»…). */
+const AFIRMA_PALABRAS = palabra(
+  "s[ií]+|ok|okey|oki|vale|venga|dale|adelante|perfecto|confirm[oa]|confirmado|de acuerdo|correcto|claro|genial|estupendo|reserv[ao]|res[eé]rvala|hazla|lo quiero|me lo quedo|me la quedo"
+);
+const AFIRMA_EMOJI = /👍|✅/;
+/** Lo que deja claro que todavía no hay que reservar. */
+const NIEGA = palabra(
+  "no|nop|mejor no|d[eé]jalo|espera|esperar|pienso|pensarlo|pensar|piense|cancel\\p{L}*|cambi\\p{L}*|otra fecha|otro d[ií]a|otras fechas|todav[ií]a no|a[uú]n no|luego|despu[eé]s|ma[nñ]ana te digo|ya te digo|ya te aviso"
+);
+
+/** ¿Lo que ha contestado el cliente al resumen es un sí claro? */
+export function clienteConfirma(respuesta: string): boolean {
+  const t = respuesta.trim();
+  if (!t || !(AFIRMA_PALABRAS.test(t) || AFIRMA_EMOJI.test(t)) || NIEGA.test(t)) return false;
+  // Una pregunta solo vale si es sobre cómo pagar («sí, ¿cómo pago?»).
+  if (t.includes("?") && !/pag|enlace|tarjeta|link/i.test(t)) return false;
+  return true;
+}
+
 export function faltaEnElResumen(
   historial: Array<{ role: "user" | "assistant"; content: string }>,
-  d: { primerDia: string; ultimoDia: string; importe: number }
+  d: { primerDia: string; ultimoDia: string; importe: number; personas?: number }
 ): string | null {
   let i = historial.length - 1;
   while (i >= 0 && historial[i].role === "user") i--;
   if (i === historial.length - 1) return "el cliente todavía no ha contestado a tu resumen";
   if (i < 0) return "no has enviado el resumen";
+  const respuesta = historial
+    .slice(i + 1)
+    .map((m) => m.content)
+    .join("\n");
+  if (!clienteConfirma(respuesta)) {
+    return "el cliente no ha confirmado el resumen con un sí claro (si duda, pregunta algo o pide cambios, contéstale y no crees la reserva)";
+  }
   const resumen = historial[i].content;
   if (resumen.startsWith(PREFIJO_PROPIETARIO)) return "el último mensaje es del propietario, no tu resumen";
   if (resumen.includes("checkout.stripe.com") || resumen.includes("💳 Enlace de pago (")) {
     return "tu último mensaje ya llevaba un enlace de pago (para cambiar algo, manda un resumen nuevo)";
   }
-  const t = sinSeparadoresDeMiles(resumen.toLowerCase())
+  const minusculas = sinSeparadoresDeMiles(resumen.toLowerCase());
+  const personasDichas = /\b(\d+)\s*(personas|adultos|huéspedes|pax)\b/.exec(minusculas);
+  const t = minusculas
     .replace(/\b\d{1,2}(:|h)\d{2}\b/g, " ") // horas (14:00, 14h00)
+    .replace(/\b\d{1,2}\s*(h|hrs?|horas)\b/g, " ") // horas («a las 14 h»)
     .replace(/\b\d+\s*(personas|adultos|niños|huéspedes|pax)\b/g, " ");
   const faltas: string[] = [];
+  if (d.personas && personasDichas && Number(personasDichas[1]) !== d.personas) {
+    faltas.push(`el número de personas correcto (${d.personas})`);
+  }
   if (!/devoluci|devuelv|reembols/.test(t)) faltas.push("que la reserva es firme y no hay devolución");
   if (!t.includes("normas")) faltas.push(`el enlace a las normas (${URL_NORMAS})`);
-  if (!contieneNumero(t, d.importe)) faltas.push(`el importe exacto (${euros(d.importe)})`);
+  if (!contieneImporte(t, d.importe)) faltas.push(`el importe exacto (${euros(d.importe)})`);
   const salida = sumarDias(d.ultimoDia, 1);
   if (!contieneNumero(t, Number(d.primerDia.slice(8))) || !contieneMes(t, d.primerDia)) faltas.push(`el día de entrada (${fechaLarga(d.primerDia)})`);
   if (!contieneNumero(t, Number(salida.slice(8))) || !contieneMes(t, salida)) faltas.push(`el día de salida (${fechaLarga(salida)})`);
@@ -323,7 +368,7 @@ export function consultarFechas(input: Entrada, ctx: ContextoCotizacion): string
 /** Quita del texto del modelo cualquier enlace de pago de Stripe (lo pone el servidor). */
 export function quitarEnlacesDePago(t: string): string {
   return t
-    .replace(/https?:\/\/(checkout|buy)\.stripe\.com\S*/g, "")
+    .replace(/(https?:\/\/)?(checkout|buy)\.stripe\.com\S*/gi, "")
     .replace(/[ \t]+\n/g, "\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
@@ -369,7 +414,8 @@ export function sinSaludoInicial(t: string): string {
 
 /** Primera respuesta de la IA en la conversación: empieza con la presentación de FlavIA. */
 export function conPresentacion(t: string): string {
-  if (t.includes(NOMBRE_ASISTENTE)) return t;
+  // Ya se presenta como pide la ley (nombre y que es una asistente virtual).
+  if (t.includes(NOMBRE_ASISTENTE) && /asistente virtual/i.test(t)) return t;
   const resto = sinSaludoInicial(t);
   if (!resto) return PRESENTACION;
   // Primera letra en mayúscula (saltando «¿» o «¡»).

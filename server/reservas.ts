@@ -17,7 +17,7 @@ import { reservas, reservaDias, fechasEspeciales, diaAjustes, occupiedDates, cal
 import { cotizar, diasEntre, sumarDias, fechaCorta, esFechaValida, FECHAS_ESPECIALES_INICIALES, type AjusteDia, type Cotizacion, type ContextoCotizacion } from "../shared/tarifas";
 import { hoyEnMadrid, normalizarTelefono } from "./whatsappUtil";
 import { stripeConfigurado, crearSesionCheckout, leerSesionCheckout, caducarSesionCheckout, type SesionCheckout } from "./stripe";
-import { avisarReservaPagada, enviarCorreoAviso, lineasAviso, confirmarAlCliente, localizador } from "./avisosReserva";
+import { avisarReservaPagada, enviarCorreoAviso, lineasAviso, confirmarAlCliente, localizador, avisarClienteConflicto } from "./avisosReserva";
 
 /** Minutos que se apartan los días mientras se paga (la sesión de Stripe dura 30). */
 const APARTADO_MIN = 40;
@@ -143,18 +143,12 @@ function mapaAjustes(lista: AjusteGuardado[]): Map<string, AjusteDia> {
  * mismo teléfono (al volver a reservar, ese pago se cierra y sus días se sueltan).
  */
 export async function diasNoDisponibles(telefonoPropio?: string | null): Promise<Set<string>> {
-  const db = await getDb();
-  if (!db) return new Set();
+  // Sin poder leer los días ocupados no se puede decir que algo está libre.
+  const db = await dbObligatoria();
   const [manual, externos, reservados] = await Promise.all([
     db.select({ fecha: occupiedDates.date }).from(occupiedDates),
-    // Noches ocupadas en Booking (sincronización por iCal). Si la tabla fallara, no se cae la web.
-    db
-      .select({ fecha: calendarioExterno.fecha })
-      .from(calendarioExterno)
-      .catch((err) => {
-        console.error("[Booking] No se han podido leer los días de Booking:", err);
-        return [] as Array<{ fecha: string }>;
-      }),
+    // Noches ocupadas en Booking (sincronización por iCal).
+    db.select({ fecha: calendarioExterno.fecha }).from(calendarioExterno),
     db
       .select({ fecha: reservaDias.fecha, telefono: reservas.telefono, estado: reservas.estado })
       .from(reservaDias)
@@ -245,7 +239,27 @@ export type DatosReserva = {
   importeVisto: number;
   /** El teléfono es el del propio WhatsApp del cliente (FlavIA): puede cerrar sus pagos abiertos aunque cambie el correo. */
   telefonoVerificado?: boolean;
+  /** Código del intento anterior del mismo navegador: ese pago abierto se cierra aunque cambie el correo. */
+  codigoAnterior?: string | null;
+  /** Conversación de WhatsApp desde la que la prepara FlavIA. */
+  conversacionWa?: number | null;
 };
+
+/** Días apartados sin pagar entre todas las reservas a la vez (que nadie bloquee el calendario sin pagar). */
+const MAX_DIAS_APARTADOS = 45;
+
+/**
+ * Antes de apartar días o de confirmar un pago se relee Booking si la última
+ * lectura tiene más de 2 minutos (con un tope de 8 s para no hacer esperar).
+ */
+async function leerBookingSiHaceFalta(): Promise<void> {
+  try {
+    const m = await import("./sincronizacionBooking");
+    await Promise.race([m.leerBookingSiAntigua(2 * 60_000), new Promise((r) => setTimeout(r, 8_000))]);
+  } catch (err) {
+    console.error("[Reservas] No se ha podido releer Booking:", err);
+  }
+}
 
 export async function crearReservaYPago(d: DatosReserva): Promise<{ url: string; codigo: string }> {
   if (!stripeConfigurado()) {
@@ -267,8 +281,14 @@ export async function crearReservaYPago(d: DatosReserva): Promise<{ url: string;
   // Antes de tocar nada se comprueban fechas e importe (contando como libres
   // los días que este mismo teléfono tiene apartados): un intento con datos
   // malos nunca cierra los pagos abiertos de nadie.
+  await leerBookingSiHaceFalta();
   exigirPrecio(await cotizarEnServidor(d.primerDia, d.ultimoDia, telefono), d.importeVisto);
 
+  // El intento anterior de este mismo navegador (vuelve atrás desde el pago y corrige
+  // algún dato): su código solo lo tiene quien lo creó, así que se cierra.
+  if (d.codigoAnterior && /^[0-9a-f]{32}$/.test(d.codigoAnterior)) {
+    await cancelarReservaPendiente(d.codigoAnterior).catch(() => undefined);
+  }
   // Si el mismo cliente vuelve atrás desde el pago y lo intenta de nuevo, sus
   // pagos abiertos anteriores se cierran para que no le bloqueen sus propios días.
   await soltarPendientesDelTelefono(telefono, d.telefonoVerificado ? null : email);
@@ -277,6 +297,14 @@ export async function crearReservaYPago(d: DatosReserva): Promise<{ url: string;
     const db = await dbObligatoria();
     const cot = await cotizarEnServidor(d.primerDia, d.ultimoDia);
     exigirPrecio(cot, d.importeVisto);
+
+    const apartados = await db
+      .select({ n: sql<number>`COUNT(*)` })
+      .from(reservaDias)
+      .where(sql`${reservaDias.expiraAt} IS NOT NULL AND ${reservaDias.expiraAt} > NOW()`);
+    if (Number(apartados[0]?.n ?? 0) + cot.dias.length > MAX_DIAS_APARTADOS) {
+      throw new ErrorReserva("CONFLICT", "Ahora mismo hay muchas reservas a medio pagar. Inténtalo en unos minutos o escríbenos por WhatsApp.");
+    }
 
     const codigo = randomBytes(16).toString("hex");
     const res = await db.insert(reservas).values({
@@ -291,6 +319,7 @@ export async function crearReservaYPago(d: DatosReserva): Promise<{ url: string;
       importeCent: Math.round(cot.importe * 100),
       concepto: cot.concepto.slice(0, 100),
       aceptaNormas: true,
+      conversacionWa: d.conversacionWa ?? null,
     });
     const id = Number((res[0] as any).insertId);
 
@@ -344,12 +373,20 @@ export async function crearReservaYPago(d: DatosReserva): Promise<{ url: string;
   }
 }
 
-/** Libera los días de una reserva SOLO si sigue pendiente. */
-async function liberarReserva(id: number, estado: "cancelada" | "expirada") {
+/**
+ * Libera los días de una reserva SOLO si sigue pendiente y su pago de Stripe es
+ * el que se acaba de comprobar (si entretanto se le ha guardado otro, no se toca).
+ * Devuelve true si la ha liberado.
+ */
+async function liberarReserva(id: number, estado: "cancelada" | "expirada", sesionComprobada: string | null): Promise<boolean> {
   const db = await dbObligatoria();
-  const res = await db.update(reservas).set({ estado }).where(and(eq(reservas.id, id), eq(reservas.estado, "pendiente")));
-  if (((res[0] as any)?.affectedRows ?? 0) !== 1) return;
+  const res = await db
+    .update(reservas)
+    .set({ estado })
+    .where(and(eq(reservas.id, id), eq(reservas.estado, "pendiente"), sql`${reservas.stripeSessionId} <=> ${sesionComprobada}`));
+  if (((res[0] as any)?.affectedRows ?? 0) !== 1) return false;
   await db.delete(reservaDias).where(and(eq(reservaDias.reservaId, id), sql`${reservaDias.expiraAt} IS NOT NULL`));
+  return true;
 }
 
 /**
@@ -358,7 +395,7 @@ async function liberarReserva(id: number, estado: "cancelada" | "expirada") {
  * pagada, la confirma. Si no se puede comprobar, NO libera nada (lo hará el repaso).
  * Devuelve true si la reserva quedó liberada.
  */
-async function soltarPendiente(r: Reserva, estado: "cancelada" | "expirada"): Promise<boolean> {
+async function soltarPendiente(r: Reserva, estado: "cancelada" | "expirada", intento = 0): Promise<boolean> {
   if (r.estado !== "pendiente") return false;
   if (r.stripeSessionId && stripeConfigurado()) {
     let sesion: SesionCheckout;
@@ -381,8 +418,13 @@ async function soltarPendiente(r: Reserva, estado: "cancelada" | "expirada"): Pr
     // Pago completado pero aún sin cobrar (no debería pasar: solo tarjeta): no se libera.
     if (sesion.status !== "expired") return false;
   }
-  await enExclusiva(() => liberarReserva(r.id, estado));
-  return true;
+  const liberada = await enExclusiva(() => liberarReserva(r.id, estado, r.stripeSessionId ?? null));
+  if (liberada) return true;
+  // Se le acaba de guardar un pago (otra pestaña): se relee y se repite una vez.
+  if (intento > 0) return false;
+  const db = await dbObligatoria();
+  const actual = (await db.select().from(reservas).where(eq(reservas.id, r.id)).limit(1))[0];
+  return actual ? soltarPendiente(actual, estado, 1) : false;
 }
 
 /**
@@ -421,10 +463,12 @@ async function soltarPendientesDelTelefono(telefono: string, email: string | nul
  * llamar varias veces (aviso de Stripe y página de vuelta): solo actúa una.
  */
 export async function confirmarPagoDeSesion(sesion: SesionCheckout): Promise<Reserva | null> {
-  if (sesion.payment_status !== "paid") return null;
+  if (!sesion || sesion.payment_status !== "paid") return null;
   // Solo sesiones creadas por nosotros (llevan reservaId en metadata).
   const id = Number(sesion.metadata?.reservaId);
   if (!sesion.metadata?.reservaId || !Number.isFinite(id)) return null;
+  // Con Booking al día, por si ha vendido esos días mientras se pagaba.
+  await leerBookingSiHaceFalta();
 
   const { reserva, conflicto } = await enExclusiva(async () => {
     const db = await dbObligatoria();
@@ -486,6 +530,19 @@ export async function confirmarPagoDeSesion(sesion: SesionCheckout): Promise<Res
       motivoConflicto = "Pagada, pero mientras pagaba esos días se ocuparon en Booking. Hay que hablar con el cliente (cambiar fechas o devolver el pago).";
     }
 
+    if (motivoConflicto) {
+      // El cliente ya ha pagado: sus días que no tenga otra reserva quedan fijos
+      // (no salen libres en la web) hasta que el dueño la resuelva o la anule.
+      const deOtraFechas = new Set(deOtra.map((x) => x.fecha));
+      for (const fecha of dias) {
+        if (deOtraFechas.has(fecha)) continue;
+        // También si su apartado ya había caducado (pagó tarde y nadie los cogió).
+        await db
+          .insert(reservaDias)
+          .values({ fecha, reservaId: id, expiraAt: null })
+          .onDuplicateKeyUpdate({ set: { reservaId: id, expiraAt: null } });
+      }
+    }
     if (!motivoConflicto) {
       await db.delete(reservaDias).where(and(inArray(reservaDias.fecha, dias), sql`${reservaDias.reservaId} <> ${id}`));
       for (const fecha of dias) {
@@ -536,8 +593,10 @@ async function avisarUnaVez(r: Reserva, conflicto: string | null) {
   if (!correo && !whatsapp) {
     await db.update(reservas).set({ avisadaAt: null }).where(eq(reservas.id, r.id));
   }
-  // Al cliente solo si la reserva es buena (en conflicto habla el dueño con él).
+  // Al cliente: el vale si la reserva es buena; si hay conflicto, un aviso corto
+  // de que su pago ha llegado y que el dueño le contacta (el dueño habla con él).
   if (!conflicto) await confirmarClienteSiFalta(r);
+  else await avisarClienteConflicto(r).catch((err) => console.error("[Reservas] Aviso al cliente en conflicto:", err));
 }
 
 /** Reintenta el aviso al dueño de las reservas pagadas que aún no lo tienen (48 h). */
@@ -628,7 +687,7 @@ export async function caducarReservaDeSesion(sesion: SesionCheckout) {
     const db = await dbObligatoria();
     const filas = await db.select({ sesion: reservas.stripeSessionId }).from(reservas).where(eq(reservas.id, id)).limit(1);
     if (!filas[0] || filas[0].sesion !== sesion.id) return;
-    await liberarReserva(id, "expirada");
+    await liberarReserva(id, "expirada", sesion.id);
   });
 }
 
@@ -656,7 +715,7 @@ export async function repasarReservasPendientes() {
         if (sesion.status === "open") continue; // aún puede pagarse
         if (sesion.status === "complete") continue; // pago en curso: no se sueltan los días
       }
-      await enExclusiva(() => liberarReserva(r.id, "expirada"));
+      await enExclusiva(() => liberarReserva(r.id, "expirada", r.stripeSessionId ?? null));
     } catch (err) {
       console.error(`[Reservas] Error repasando la reserva ${r.id}:`, err);
     }
@@ -680,7 +739,7 @@ function enmascararTelefono(t: string): string {
 /* ── Página de la reserva (vuelta de Stripe) ── */
 
 export type ReservaPublica = {
-  estado: Reserva["estado"];
+  estado: Reserva["estado"] | "anulada";
   localizador: string;
   nombre: string;
   nombrePila: string;
@@ -711,7 +770,8 @@ export async function estadoReservaPublica(codigo: string, sessionId?: string): 
     }
   }
   return {
-    estado: r.estado,
+    // Una reserva pagada que el dueño ha anulado no es «no se ha cobrado nada».
+    estado: r.estado === "cancelada" && r.pagadaAt ? "anulada" : r.estado,
     localizador: localizador(r),
     nombre: r.nombre,
     nombrePila: r.nombre.trim().split(/\s+/)[0],
@@ -751,17 +811,26 @@ export type ReservaDelCliente = {
 };
 
 /**
- * Pagos en curso y reservas pagadas por venir de un teléfono. Los pendientes
- * se miran en Stripe: si ya están pagados se confirman aquí mismo.
+ * Pagos en curso y reservas pagadas por venir de un teléfono (el del propio
+ * WhatsApp) o, si el chat no da el teléfono, las preparadas desde esa conversación.
+ * Los pendientes se miran en Stripe: si ya están pagados se confirman aquí mismo.
  */
 export async function reservasDelTelefono(telefono: string): Promise<ReservaDelCliente[]> {
+  return reservasDelCliente(eq(reservas.telefono, telefono));
+}
+
+export async function reservasDeLaConversacion(conversacionWa: number): Promise<ReservaDelCliente[]> {
+  return reservasDelCliente(eq(reservas.conversacionWa, conversacionWa));
+}
+
+async function reservasDelCliente(filtro: ReturnType<typeof eq>): Promise<ReservaDelCliente[]> {
   const db = await getDb();
   if (!db) return [];
   const hoy = hoyEnMadrid().iso;
   const filas = await db
     .select()
     .from(reservas)
-    .where(and(eq(reservas.telefono, telefono), inArray(reservas.estado, ["pendiente", "pagada", "conflicto"])))
+    .where(and(filtro, inArray(reservas.estado, ["pendiente", "pagada", "conflicto"])))
     .orderBy(desc(reservas.createdAt))
     .limit(10);
   const lista: ReservaDelCliente[] = [];
@@ -836,7 +905,10 @@ export async function reenviarAviso(id: number) {
   const filas = await db.select().from(reservas).where(eq(reservas.id, id)).limit(1);
   const r = filas[0];
   if (!r) throw new ErrorReserva("NOT_FOUND", "Reserva no encontrada");
-  return avisarReservaPagada(r);
+  if (r.estado !== "pagada" && r.estado !== "conflicto") {
+    throw new ErrorReserva("BAD_REQUEST", "Solo se reenvía el aviso de una reserva pagada.");
+  }
+  return avisarReservaPagada(r, r.estado === "conflicto" ? "⚠️ ATENCIÓN: pagada, pero con un problema de fechas o importe: revísala en el panel." : undefined);
 }
 
 /** Vuelve a mandar al cliente su confirmación (vale) por WhatsApp y correo. */

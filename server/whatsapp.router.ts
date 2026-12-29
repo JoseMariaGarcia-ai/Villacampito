@@ -21,6 +21,7 @@ import {
   cancelCampaign,
   pauseConversationAi,
   clearConversationAiPause,
+  updateConversationPreview,
 } from "./whatsapp.db";
 import { MINUTOS_PAUSA_HUMANA } from "./pausaHumana";
 import { getAllClients } from "./db";
@@ -100,7 +101,7 @@ export const whatsappRouter = router({
   // ── Messages ───────────────────────────────────────────────────────────────
 
   messages: adminProcedure
-    .input(z.object({ password: z.string(), conversationId: z.number(), limit: z.number().default(50) }))
+    .input(z.object({ password: z.string(), conversationId: z.number(), limit: z.number().int().min(1).max(500).default(50) }))
     .query(async ({ input }) => {
       return getMessages(input.conversationId, input.limit);
     }),
@@ -119,6 +120,7 @@ export const whatsappRouter = router({
       await pauseConversationAi(conv.id, MINUTOS_PAUSA_HUMANA);
       const waId = await sendManualMessage(input.jid, input.text);
       await saveMessage(conv.id, "outbound_manual", input.text, waId);
+      await updateConversationPreview(conv.id, input.text, false).catch(() => undefined);
       return { ok: true };
     }),
 

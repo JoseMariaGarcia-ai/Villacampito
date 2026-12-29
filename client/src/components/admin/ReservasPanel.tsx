@@ -15,7 +15,7 @@ const localizador = (id: number) => `VC-${String(id).padStart(4, "0")}`;
 const ESTADO: Record<string, { texto: string; clase: string }> = {
   pagada: { texto: "Pagada", clase: "bg-green-100 text-green-700" },
   pendiente: { texto: "Pagando…", clase: "bg-amber-100 text-amber-700" },
-  conflicto: { texto: "Pagada · FECHAS OCUPADAS", clase: "bg-red-100 text-red-700" },
+  conflicto: { texto: "Pagada · REVISAR (fechas o importe)", clase: "bg-red-100 text-red-700" },
   cancelada: { texto: "Cancelada", clase: "bg-gray-100 text-gray-500" },
   expirada: { texto: "Sin pagar", clase: "bg-gray-100 text-gray-500" },
 };
@@ -267,6 +267,11 @@ function ConexionStripe({ password }: { password: string }) {
               e.aviso.enStripe && e.aviso.activo && e.aviso.eventosCompletos && !!e.aviso.secreto,
               e.aviso.enStripe && e.aviso.secreto ? "Aviso de pago creado" : "Falta el aviso de pago (pulsa el botón)"
             )}
+          {e.clave && e.aviso.enStripe && e.aviso.secreto && (
+            <p className="text-xs text-gray-500">
+              {e.aviso.ultimo ? `Último aviso recibido de Stripe: ${fechaHora(e.aviso.ultimo)}` : "Aún no ha llegado ningún aviso de Stripe (llega al haber pagos)."}
+            </p>
+          )}
           {e.error && <p className="text-xs text-red-600">{e.error}</p>}
           {e.clave && !(e.aviso.enStripe && e.aviso.secreto) && (
             <button

@@ -13,7 +13,6 @@ import {
   getMessagesForClaude,
   getConversationById,
   iaContestoHacePoco,
-  setConversationPhoneSiFalta,
 } from "./whatsapp.db";
 import { fechasOcupadasFuturas, hoyEnMadrid, prepararHistorialClaude, type MensajeClaude } from "./whatsappUtil";
 import {
@@ -30,7 +29,7 @@ import {
   quitarEnlacesDePago,
   type Entrada,
 } from "./agenteReservas";
-import { contextoCalendario, cotizarEnServidor, diasOcupadosFijos, crearReservaYPago, cancelarReservaPendiente, reservasDelTelefono, ErrorReserva, type ReservaDelCliente } from "./reservas";
+import { contextoCalendario, cotizarEnServidor, diasOcupadosFijos, crearReservaYPago, cancelarReservaPendiente, reservasDelTelefono, reservasDeLaConversacion, ErrorReserva, type ReservaDelCliente } from "./reservas";
 import { stripeConfigurado } from "./stripe";
 import { sumarDias } from "../shared/tarifas";
 import { avisarSolicitudReservaWhatsapp } from "./avisosReserva";
@@ -43,7 +42,7 @@ const client = new Anthropic({
 });
 
 const MODEL = "claude-sonnet-4-6";
-const MAX_TOKENS = 1024;
+const MAX_TOKENS = 2048;
 /** How many recent messages to include as context for Claude */
 const CONTEXT_MESSAGES = 20;
 /** Vueltas de herramientas como mucho en un mismo mensaje. */
@@ -79,6 +78,8 @@ type Turno = {
   historial: MensajeClaude[];
   reserva: ReservaDelTurno | null;
   reservasCliente: ReservaDelCliente[];
+  /** Herramientas de precios o calendario usadas en este turno. */
+  consultas: number;
 };
 
 /** Ejecuta una herramienta y devuelve el texto para la IA (con is_error si falla). */
@@ -86,8 +87,10 @@ async function ejecutarHerramienta(nombre: string, input: Entrada, turno: Turno)
   try {
     switch (nombre) {
       case "consultar_fechas":
+        turno.consultas++;
         return { texto: consultarFechas(input, await contextoCalendario(turno.telefono)), error: false };
       case "ver_calendario":
+        turno.consultas++;
         return { texto: textoCalendario(input.desde, input.hasta, await contextoCalendario(turno.telefono)), error: false };
       case "crear_reserva":
         return await crearReserva(input, turno);
@@ -118,17 +121,15 @@ async function crearReserva(input: Entrada, turno: Turno): Promise<{ texto: stri
     };
   }
 
-  const falta = faltaEnElResumen(turno.historial, { primerDia: d.primerDia, ultimoDia: d.ultimoDia, importe: d.importeVisto });
+  const falta = faltaEnElResumen(turno.historial, { primerDia: d.primerDia, ultimoDia: d.ultimoDia, importe: d.importeVisto, personas: d.personas });
   if (falta) {
     return {
       texto: `Todavía no puedes crear la reserva: ${falta}. Tu ÚLTIMO mensaje tiene que ser el resumen de ESTA reserva (día y mes de entrada y de salida con sus horas, personas, el importe exacto, que la reserva es firme y no hay devolución y el enlace a las normas) y el cliente tiene que contestar que lo confirma. Mándale ahora ese resumen completo.`,
       error: true,
     };
   }
-  // Conversación sin teléfono (identificador oculto): se queda con el que ha dado el cliente.
-  if (!turno.telefono) {
-    await setConversationPhoneSiFalta(turno.conversationId, d.telefono).catch(() => undefined);
-  }
+  // El teléfono que dicta el cliente es solo un dato de la reserva: nunca pasa a ser
+  // el de la conversación (podría ser de otra persona y daría acceso a sus reservas).
 
   if (!stripeConfigurado()) {
     // Se comprueba antes, para no avisar al dueño de fechas ocupadas o de un precio que no es.
@@ -183,7 +184,9 @@ async function crearReserva(input: Entrada, turno: Turno): Promise<{ texto: stri
       aceptaNormas: true,
       importeVisto: d.importeVisto,
       // El teléfono del propio WhatsApp: puede cerrar sus pagos abiertos anteriores.
-      telefonoVerificado: turno.telefono === d.telefono,
+      telefonoVerificado: !!turno.telefono && turno.telefono === d.telefono,
+      // Así FlavIA ve en esta conversación las reservas que ha preparado en ella.
+      conversacionWa: turno.conversationId,
     });
     turno.reserva = { codigo: r.codigo, url: r.url, importe: d.importeVisto, nueva: true };
     console.log(`[FlavIA] Reserva preparada por WhatsApp para +${d.telefono}: ${d.primerDia} a ${d.ultimoDia}, ${d.importeVisto} €`);
@@ -196,6 +199,28 @@ async function crearReserva(input: Entrada, turno: Turno): Promise<{ texto: stri
     if (err instanceof ErrorReserva) return { texto: `No se ha podido preparar la reserva: ${err.message}`, error: true };
     throw err;
   }
+}
+
+/** Importes en euros del texto («1.500 €», «480 euros»). */
+function importesEnTexto(t: string): number[] {
+  const out: number[] = [];
+  const re = /(\d{1,3}(?:[.\s\u00a0]\d{3})+|\d+)(?:,(\d{1,2}))?\s*(?:€|euros?)/gi;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(t))) {
+    // La fianza no es un precio de estancia (sale de la información de la casa).
+    const alrededor = t.slice(Math.max(0, m.index - 60), m.index + m[0].length + 30).toLowerCase();
+    if (alrededor.includes("fianza")) continue;
+    out.push(Number(m[1].replace(/[.\s\u00a0]/g, "")) + (m[2] ? Number(`0.${m[2]}`) : 0));
+  }
+  return out;
+}
+
+/** ¿El texto da algún importe que no salía ya en la conversación? */
+export function precioSinRespaldo(texto: string, historial: Array<{ role: string; content: string }>): boolean {
+  const nuevos = importesEnTexto(texto);
+  if (!nuevos.length) return false;
+  const yaDichos = new Set(historial.filter((m) => m.role === "assistant").flatMap((m) => importesEnTexto(m.content)));
+  return nuevos.some((n) => !yaDichos.has(n));
 }
 
 /**
@@ -212,16 +237,15 @@ export async function generateReply(conversationId: number, incomingText: string
     buildAvailabilitySection(),
     getMessagesForClaude(conversationId, CONTEXT_MESSAGES),
     iaContestoHacePoco(conversationId),
-    telefono
-      ? // Si Stripe tarda, se contesta sin esa sección antes que hacer esperar al cliente.
-        Promise.race([
-          reservasDelTelefono(telefono),
-          new Promise<ReservaDelCliente[]>((r) => setTimeout(() => r([]), 6000)),
-        ]).catch((err) => {
-          console.error("[FlavIA] No se han podido leer las reservas del cliente:", err);
-          return [] as ReservaDelCliente[];
-        })
-      : Promise.resolve([] as ReservaDelCliente[]),
+    // Las del teléfono del propio WhatsApp o, si el chat no lo da, las preparadas en
+    // esta conversación. Si Stripe tarda, se contesta sin esa sección.
+    Promise.race([
+      telefono ? reservasDelTelefono(telefono) : reservasDeLaConversacion(conversationId),
+      new Promise<ReservaDelCliente[]>((r) => setTimeout(() => r([]), 6000)),
+    ]).catch((err) => {
+      console.error("[FlavIA] No se han podido leer las reservas del cliente:", err);
+      return [] as ReservaDelCliente[];
+    }),
   ]);
 
   // Últimos mensajes de la conversación; el que se contesta ya suele estar
@@ -236,13 +260,13 @@ export async function generateReply(conversationId: number, incomingText: string
     { type: "text", text: knowledge, cache_control: { type: "ephemeral" } },
     { type: "text", text: INSTRUCCIONES_AGENTE, cache_control: { type: "ephemeral" } },
     // La fecha, la disponibilidad y las reservas del cliente cambian: sin caché.
-    { type: "text", text: availability + (telefono ? seccionReservasCliente(reservasCliente) : "") },
+    { type: "text", text: availability + seccionReservasCliente(reservasCliente) },
   ].filter((b) => b.text && b.text.trim()) as unknown as Anthropic.TextBlockParam[];
   const tools = HERRAMIENTAS.map((t, i) =>
     i === HERRAMIENTAS.length - 1 ? ({ ...t, cache_control: { type: "ephemeral" } } as unknown as Anthropic.Tool) : t
   );
 
-  const turno: Turno = { conversationId, telefono, historial, reserva: null, reservasCliente };
+  const turno: Turno = { conversationId, telefono, historial, reserva: null, reservasCliente, consultas: 0 };
   const soltarSiNueva = async () => {
     if (turno.reserva?.nueva) await cancelarReservaPendiente(turno.reserva.codigo).catch(() => undefined);
   };
@@ -250,6 +274,7 @@ export async function generateReply(conversationId: number, incomingText: string
   try {
     let textoFinal = "";
     let forzarTexto = false;
+    let avisoPrecio = false;
     for (let vuelta = 0; vuelta < MAX_VUELTAS; vuelta++) {
       // En la última vuelta (o tras cortarse a mitad de una herramienta) se le obliga a contestar con texto.
       const ultima = forzarTexto || vuelta === MAX_VUELTAS - 1;
@@ -288,6 +313,19 @@ export async function generateReply(conversationId: number, incomingText: string
       if (response.stop_reason === "max_tokens") console.warn("[Claude] La respuesta se ha cortado por longitud");
       if (!textoFinal && !turno.reserva) {
         throw new Error(`Claude no ha devuelto texto (stop_reason: ${response.stop_reason})`);
+      }
+      // Un precio sin haber consultado nada en este turno (ni dicho antes en la
+      // conversación) puede ser inventado o viejo: se le pide que lo consulte, una vez.
+      if (!avisoPrecio && !ultima && !turno.reserva && turno.consultas === 0 && precioSinRespaldo(textoFinal, historial)) {
+        avisoPrecio = true;
+        messages.push({ role: "assistant", content: response.content });
+        messages.push({
+          role: "user",
+          content:
+            "[Aviso interno del sistema, no lo ha escrito el cliente] Has dado un precio sin consultarlo. Antes de dar cualquier importe usa consultar_fechas (o ver_calendario) con las fechas concretas y contesta de nuevo al cliente solo con precios que te devuelva la herramienta. Si no hay fechas concretas, pregúntale las fechas sin dar importes.",
+        });
+        textoFinal = "";
+        continue;
       }
       break;
     }

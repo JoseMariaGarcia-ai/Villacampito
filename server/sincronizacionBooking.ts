@@ -168,6 +168,18 @@ export function sincronizarBooking(): Promise<Resultado> {
   return enCurso ?? lanzar();
 }
 
+/** Relee Booking si la última lectura (buena o no) tiene más de `maxEdadMs`. */
+export async function leerBookingSiAntigua(maxEdadMs: number): Promise<void> {
+  const fila = await filaSincronizacion();
+  if (!fila || !urlBooking(fila)) return;
+  const ultima = fila.ultimoIntentoAt ? new Date(fila.ultimoIntentoAt).getTime() : 0;
+  if (Date.now() - ultima < maxEdadMs) return;
+  await sincronizarBooking();
+}
+
+/** Lecturas iguales seguidas que hacen falta para dar por buena una caída grande de noches. */
+const LECTURAS_PARA_CONFIRMAR_CAIDA = 3;
+
 /** Lee la dirección siguiendo como mucho 3 redirecciones, todas dentro de booking.com, y con tamaño máximo. */
 async function descargar(url: string): Promise<string> {
   let actual = url;
@@ -224,9 +236,11 @@ async function sincronizar(opciones: { direccionNueva?: boolean }): Promise<Resu
     const desde = sumarDias(hoy, -1);
     const noches = nochesDeEventos(eventos, desde);
     const futurasAhora = Array.from(noches.keys()).filter((f) => f >= hoy).sort();
-    const huella = createHash("sha256").update(futurasAhora.join(",")).digest("hex");
+    const huella = createHash("sha256").update(futurasAhora.join(",")).digest("hex").slice(0, 40);
 
     let dudosa = false;
+    let caidaConfirmada = false;
+    let nochesAbiertas: string[] = [];
     await db.transaction(async (tx) => {
       // Mientras se leía, ¿se ha cambiado o quitado la dirección? Entonces no se aplica.
       const ahora = await tx
@@ -244,11 +258,14 @@ async function sincronizar(opciones: { direccionNueva?: boolean }): Promise<Resu
         .select({ fecha: calendarioExterno.fecha })
         .from(calendarioExterno)
         .where(and(eq(calendarioExterno.origen, ID), gte(calendarioExterno.fecha, hoy)));
-      dudosa =
-        !opciones.direccionNueva &&
-        antes.length >= 2 &&
-        futurasAhora.length < antes.length / 2 &&
-        ahora[0]?.caidaHuella !== huella;
+      // La huella guardada lleva cuántas lecturas seguidas han dado lo mismo («huella:n»).
+      const [huellaGuardada, vecesGuardadas] = String(ahora[0]?.caidaHuella ?? "").split(":");
+      const veces = huellaGuardada === huella ? Number(vecesGuardadas) || 1 : 0;
+      const caida = !opciones.direccionNueva && antes.length >= 2 && futurasAhora.length < antes.length / 2;
+      dudosa = caida && veces + 1 < LECTURAS_PARA_CONFIRMAR_CAIDA;
+      caidaConfirmada = caida && !dudosa;
+      const ahoraSet = new Set(futurasAhora);
+      nochesAbiertas = antes.map((a) => a.fecha).filter((f) => !ahoraSet.has(f)).sort();
 
       const filas = Array.from(noches.entries()).map(([fecha, resumen]) => ({
         fecha,
@@ -262,10 +279,10 @@ async function sincronizar(opciones: { direccionNueva?: boolean }): Promise<Resu
             .values(filas.slice(i, i + 200))
             .onDuplicateKeyUpdate({ set: { fecha: sql`${calendarioExterno.fecha}` } });
         }
-        const error = `Booking ha devuelto ${futurasAhora.length} noches ocupadas (antes ${antes.length}): las nuevas ya están cerradas; los días se abren cuando la próxima lectura lo confirme`;
+        const error = `Booking ha devuelto ${futurasAhora.length} noches ocupadas (antes ${antes.length}): las nuevas ya están cerradas; los días no se abren hasta que ${LECTURAS_PARA_CONFIRMAR_CAIDA} lecturas seguidas digan lo mismo`;
         await tx
           .update(sincronizaciones)
-          .set({ caidaHuella: huella, ultimoIntentoAt: sql`NOW()` as any, ultimoError: error })
+          .set({ caidaHuella: `${huella}:${veces + 1}`, ultimoIntentoAt: sql`NOW()` as any, ultimoError: error })
           .where(eq(sincronizaciones.id, ID));
         return;
       }
@@ -293,8 +310,18 @@ async function sincronizar(opciones: { direccionNueva?: boolean }): Promise<Resu
       return {
         ok: true,
         dias: noches.size,
-        aviso: "Booking ha devuelto muchas menos noches que antes: las nuevas ya están cerradas y los días se abren en la próxima lectura si se confirma.",
+        aviso: `Booking ha devuelto muchas menos noches que antes: las nuevas ya están cerradas y los días no se abren hasta que ${LECTURAS_PARA_CONFIRMAR_CAIDA} lecturas seguidas lo confirmen.`,
       };
+    }
+
+    // Una caída grande confirmada abre muchos días de golpe: se avisa siempre.
+    if (caidaConfirmada && nochesAbiertas.length) {
+      await avisarDueno("Booking ha liberado muchos días a la vez", [
+        `Booking ya no tiene ocupadas estas ${nochesAbiertas.length} noches y se han abierto en la web: ${nochesAbiertas
+          .map((f) => fechaLarga(f))
+          .join(", ")}.`,
+        "Si no es porque se hayan cancelado reservas de Booking, revisa el calendario de Booking y la conexión en el panel.",
+      ]).catch(() => false);
     }
 
     // Días cerrados a mano que también tenía Booking: se apuntan una sola vez (nunca
@@ -454,7 +481,7 @@ async function avisarConflictos(noches: Map<string, string>, yaAvisadas: string,
   const db = await getDb();
   if (!db) return;
   const choques = await db
-    .select({ fecha: reservaDias.fecha, reservaId: reservaDias.reservaId, nombre: reservas.nombre, estado: reservas.estado })
+    .select({ fecha: reservaDias.fecha, reservaId: reservaDias.reservaId, nombre: reservas.nombre, estado: reservas.estado, codigo: reservas.codigo })
     .from(reservaDias)
     .leftJoin(reservas, eq(reservas.id, reservaDias.reservaId))
     .where(
@@ -463,6 +490,13 @@ async function avisarConflictos(noches: Map<string, string>, yaAvisadas: string,
         sql`(${reservaDias.expiraAt} IS NULL OR ${reservaDias.expiraAt} > NOW())`
       )
     );
+  // Un pago aún abierto sobre días que Booking ya ha vendido se cierra: mejor que
+  // no llegue a cobrarse (si ya estaba pagado, el cierre lo confirma en conflicto).
+  const abiertos = Array.from(new Set(choques.filter((c) => c.estado === "pendiente" && c.codigo).map((c) => c.codigo as string)));
+  if (abiertos.length) {
+    const { cancelarReservaPendiente } = await import("./reservas");
+    for (const codigo of abiertos) await cancelarReservaPendiente(codigo).catch(() => undefined);
+  }
   const avisadas = new Set(yaAvisadas.split(",").filter(Boolean));
   const nuevos = choques.filter((c) => !avisadas.has(c.fecha));
   if (!nuevos.length) return;
@@ -481,7 +515,8 @@ async function avisarConflictos(noches: Map<string, string>, yaAvisadas: string,
   const lineas = [
     "Booking tiene reservados o cerrados días de una reserva de la web:",
     ...Array.from(porReserva.values()).map(
-      (r) => `- ${r.nombre} (${r.estado === "pendiente" ? "pagando ahora" : r.estado}): ${r.fechas.sort().map((f) => fechaLarga(f)).join(", ")}`
+      (r) =>
+        `- ${r.nombre} (${r.estado === "pendiente" ? "estaba pagando: se le ha cerrado el pago" : r.estado}): ${r.fechas.sort().map((f) => fechaLarga(f)).join(", ")}`
     ),
     "Si en Booking es una reserva, revisa las dos y cancela la que sobre.",
   ];

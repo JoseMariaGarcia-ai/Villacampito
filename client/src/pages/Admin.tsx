@@ -132,7 +132,7 @@ function AdminCalendar({
           const enBooking = bookingSet.has(dateStr);
           const isSelected = selected.has(dateStr);
           const isToday = dateStr === todayStr;
-          const canSelect = mode === "add" ? !isOccupied && !enBooking : isOccupied;
+          const canSelect = mode === "add" ? !isOccupied : isOccupied;
 
           let bgClass = "bg-white hover:bg-gray-50";
           if (enBooking && !isOccupied) bgClass = "bg-[#003580] text-white";
@@ -146,7 +146,7 @@ function AdminCalendar({
               onClick={() => canSelect && toggleDay(dateStr)}
               disabled={!canSelect}
               className={`relative aspect-square flex items-center justify-center text-sm rounded-lg transition-all ${bgClass} ${
-                !canSelect ? (enBooking && !isOccupied ? "cursor-not-allowed" : "opacity-40 cursor-not-allowed") : "cursor-pointer"
+                !canSelect ? "opacity-40 cursor-not-allowed" : "cursor-pointer"
               } ${isToday ? "ring-2 ring-blue-400" : ""}`}
             >
               {day}

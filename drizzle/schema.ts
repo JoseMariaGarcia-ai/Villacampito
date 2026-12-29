@@ -236,6 +236,8 @@ export const reservas = mysqlTable("reservas", {
   /** Confirmación (vale) enviada al cliente por WhatsApp y por correo. */
   confirmacionWaAt: timestamp("confirmacionWaAt"),
   confirmacionEmailAt: timestamp("confirmacionEmailAt"),
+  /** Conversación de WhatsApp desde la que la preparó FlavIA (si la hubo). */
+  conversacionWa: int("conversacionWa"),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 });
