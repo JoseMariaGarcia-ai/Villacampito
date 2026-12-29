@@ -4,55 +4,17 @@ Lo que tienes que hacer o darme para que las reservas online funcionen enteras.
 Mientras falte Stripe, el calendario funciona igual pero la reserva se manda por
 WhatsApp con el mensaje ya escrito (sin cobro).
 
-## 1. Stripe (cobro de las reservas) — IMPRESCINDIBLE
-- [ ] Cuenta de Stripe activada para cobrar (datos de la empresa o autónomo y cuenta
-      bancaria donde recibir el dinero).
-- [ ] Darme la **clave secreta** (Stripe → Desarrolladores → Claves de API, empieza por
-      `sk_live_…`). No la pegues en el chat: te la pido con un formulario seguro o la pones
-      tú en Railway → servicio → Variables como `STRIPE_SECRET_KEY`.
-- [ ] Crear el aviso (webhook): Stripe → Desarrolladores → Webhooks → «Añadir destino»
-  - URL: `https://villacampito.com/api/stripe/webhook`
-  - Eventos: `checkout.session.completed`, `checkout.session.async_payment_succeeded`,
-    `checkout.session.expired`
-  - Copiar el «secreto de firma» (`whsec_…`) a Railway como `STRIPE_WEBHOOK_SECRET`.
-- (Opcional) Si prefieres que te lo configure yo, dame acceso a la cuenta de Stripe como
-  desarrollador (Stripe → Ajustes → Equipo → invitar).
+## 1. Stripe — HECHO (29/12/2026)
+- [x] Cuenta de Infinitive Medicina Estética Avanzada (decisión del dueño), clave restringida
+      «Web Villa Campito» en Railway, aviso de pago creado desde el panel (su secreto se guarda en
+      la base). En el extracto del cliente sale «INFINITIVE* VILLACAMPI».
+- [ ] Hacer una reserva de prueba real y devolverla desde Stripe (ver sección 4).
 
-## 2. Correo: Resend para enviar y Cloudflare para recibir — IMPRESCINDIBLE para el correo
-Los correos de reserva (el aviso para ti y el vale para el cliente) salen desde
-**info@villacampito.com**. El aviso para ti llega a tu correo de iCloud (ya está puesto en
-Railway como `AVISO_EMAIL`). Si un cliente contesta, la respuesta va a info@villacampito.com y
-Cloudflare te la reenvía a tu correo.
-
-**a) Resend (enviar)**
-- [ ] Crear cuenta en resend.com.
-- [ ] Resend → Domains → «Add domain» → `villacampito.com` (región Europa, eu-west-1).
-- [ ] Copiar en Cloudflare → villacampito.com → DNS los registros que te dé Resend (el DKIM
-      `resend._domainkey`, y el MX y el TXT de `send`). Todos en «Solo DNS» (nube gris).
-      No tocan el correo que entra en info@, que va por los MX del dominio raíz.
-- [ ] En Resend pulsar «Verify DNS Records» y esperar a que salga «Verified».
-- [ ] Orden recomendado: primero Cloudflare (b) y la prueba de info@; después la clave de Resend.
-      Así ninguna respuesta de un cliente a info@ se pierde.
-- [ ] Resend → API Keys → crear una clave con permiso «Sending access» y dármela (la pongo en
-      Railway como `RESEND_API_KEY`; no la pegues en el chat, te la pido con un formulario seguro).
-
-**b) Cloudflare Email Routing (recibir en info@ y reenviar a tu correo)**
-- [ ] **Decidir (próximo día):** ¿lo configura Claude o lo haces tú?
-  - Si lo hace Claude: crear un token en Cloudflare → «My Profile» → «API Tokens» →
-    «Create Custom Token» con estos permisos: Zone · Zone · Read; Zone · DNS · Edit;
-    Zone · Zone Settings · Edit; Zone · Email Routing Rules · Edit; Account · Email Routing
-    Addresses · Edit. En «Zone Resources», solo villacampito.com. Dárselo por el formulario seguro
-    que te abre Claude (o en el entorno «Villacampito» → Edit → Network secrets, host
-    `api.cloudflare.com`, cabecera `Authorization: Bearer <token>`). Nunca en el chat.
-    Con ese token Claude activa Email Routing, crea la regla de info@ y pone los registros de Resend.
-    El enlace de verificación que Cloudflare manda a tu correo de iCloud lo tienes que pulsar tú.
-  - Si lo haces tú: los pasos de abajo.
-- [ ] Cloudflare → villacampito.com → Email → Email Routing → «Get started» / «Enable».
-      Cloudflare añade solo sus registros MX y SPF del dominio raíz: aceptar.
-- [ ] «Destination addresses» → añadir tu correo de iCloud y pulsar el enlace de verificación
-      que te llega.
-- [ ] «Routing rules» → «Create address»: `info` → acción «Send to an email» → tu correo de iCloud.
-- [ ] Prueba: manda un correo a info@villacampito.com desde otra cuenta y mira que te llega.
+## 2. Correo — HECHO (29/12/2026)
+- [x] Resend con el dominio villacampito.com verificado y su clave en Railway (`RESEND_API_KEY`).
+- [x] Cloudflare Email Routing: info@villacampito.com se reenvía a tu correo de iCloud.
+- [ ] Confirmar que te han llegado los dos correos de prueba del 29/12 («Prueba de correo» y
+      «Prueba de recepción en info@villacampito.com»). Si el segundo no llega, avísame.
 
 ## 3. WhatsApp
 - El aviso de cada reserva te llega al 629 54 10 73 (variable `AVISO_WHATSAPP` para cambiarlo)
@@ -90,21 +52,14 @@ Lo que hago yo:
 - Ojo: con la API, Meta cobra por las plantillas que se envían (las respuestas dentro de las
   24 horas desde el último mensaje del cliente no se pagan). Lo miramos antes de activar campañas.
 
-## 3c. Conectar la web con Booking (calendario en las dos direcciones)
-Ya está montado en la web: Booking pasa sus reservas a la web y la web pasa las suyas a Booking.
-Solo falta enlazarlo, una vez. **Hazlo en este orden:**
-- [ ] **De Booking a la web:** en Booking (extranet) → Tarifas y disponibilidad → Sincronizar
-      calendarios → «Exportar calendario» → copiar la dirección que acaba en `.ics`. En el panel
-      de la web → Reservas → «Sincronización con Booking» → pegarla y pulsar «Conectar».
-- [ ] Comprobar en ese mismo apartado que sale «Última lectura: …» y los días de Booking en azul
-      en el calendario del panel. En esa primera lectura, los días que habías cerrado a mano
-      copiando a Booking pasan solos a la sincronización (si Booking los libera, se abren solos).
-- [ ] **De la web a Booking:** en el panel, copiar la dirección «De la web a Booking» y pegarla en
-      Booking → Sincronizar calendarios → «Importar calendario» (nombre: «Web Villa Campito»).
-      Booking la lee cada pocas horas; las reservas pagadas en la web y los días que cierres a
-      mano en el panel quedan cerrados en Booking.
-- Te llegará un aviso si un mismo día queda reservado en los dos sitios, o si la web lleva más de
-  6 horas sin poder leer Booking. Esa dirección es privada: no la compartas.
+## 3c. Booking — CONECTADO (29/12/2026)
+- [x] Booking → web y web → Booking funcionando (11 noches de Booking en la primera lectura).
+      Días tomados como copia de Booking (se abren solos si Booking los libera): 16/01, 29-30/04,
+      1/05 y 1-7/08/2027. Si alguno es un cierre tuyo, panel → «Son cierres míos».
+- [ ] **Cierra los días a mano en el panel de la web, no en Booking:** Booking solo exporta las
+      fechas reservadas, así que un cierre hecho en Booking no llega a la web.
+- [ ] **Vrbo / HomeAway:** si la villa sigue anunciada allí, avísame para conectarlo igual que
+      Booking (ahora Vrbo no se entera de las reservas de la web ni de los cierres del panel).
 
 ## 4. Revisar y decidir
 - [x] Varios días entre semana: 20 % de descuento en esos días (decidido el 17/12/2026).
@@ -112,8 +67,6 @@ Solo falta enlazarlo, una vez. **Hazlo en este orden:**
 - [ ] Marcar en el panel → Reservas las fechas con precio especial: Feria, Mundial de
       Motociclismo, Puro Latino, puentes… (ya están Navidad, Nochevieja, Reyes y Semana Santa
       2027). También puedes pinchar esos días y ponerles directamente su precio.
-- [ ] En Railway hay una variable antigua llamada « ADMIN_PASSWORD» (con un espacio delante):
-      borrarla. La buena es `ADMIN_PASSWORD`.
 - [ ] Hacer una reserva de prueba real cuando esté Stripe (puedes anularla y devolverla desde
       Stripe).
 
