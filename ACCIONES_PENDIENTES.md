@@ -22,7 +22,8 @@ WhatsApp con el mensaje ya escrito (sin cobro).
 - [ ] Mantener ese WhatsApp conectado (panel → WhatsApp). Si está desconectado, el mensaje se
       vuelve a intentar solo durante 48 horas; el correo sale igual.
 
-## 3b. Pasar WhatsApp de Baileys a la API oficial de Meta (coexistencia) — PRÓXIMAMENTE
+## 3b. Sustituir Baileys por la API oficial de WhatsApp (Meta, coexistencia) — PENDIENTE
+(Apuntado de nuevo el 29/12/2026 a petición del dueño.)
 Objetivo: conectar el número de la villa (640 723 374) directamente con Meta por la API oficial
 (WhatsApp Cloud API) en modo **coexistencia**: el número sigue funcionando en la app de WhatsApp
 Business del móvil y, a la vez, el programa envía y recibe por la API. Cuando esté conectado y
@@ -58,8 +59,24 @@ Lo que hago yo:
       1/05 y 1-7/08/2027. Si alguno es un cierre tuyo, panel → «Son cierres míos».
 - [ ] **Cierra los días a mano en el panel de la web, no en Booking:** Booking solo exporta las
       fechas reservadas, así que un cierre hecho en Booking no llega a la web.
-- [ ] **Vrbo / HomeAway:** si la villa sigue anunciada allí, avísame para conectarlo igual que
-      Booking (ahora Vrbo no se entera de las reservas de la web ni de los cierres del panel).
+
+## 3d. Conectar Vrbo / HomeAway con la web — PENDIENTE (apuntado el 29/12/2026)
+Hoy Vrbo solo recibe las reservas de Booking (Booking le manda su calendario). No se entera de las
+reservas de la web ni de los días que cierres en el panel, y la web no se entera de las reservas de
+Vrbo: riesgo de doble reserva.
+
+Lo que hago yo:
+- Ampliar la sincronización para que admita más de un canal (ahora solo hay Booking): leer el
+  calendario de Vrbo cada 15 minutos, con los mismos avisos de doble reserva, y añadir su apartado
+  en el panel.
+- Dar una dirección «De la web a Vrbo» (la misma idea que la de Booking).
+
+Lo que haces tú (o Chrome) cuando esté listo:
+- [ ] Vrbo (panel de propietario) → Calendario → Importar/Exportar calendario → «Exportar»: copiar
+      la dirección .ics y pegarla en el panel de la web, en el apartado de Vrbo → «Conectar».
+- [ ] Copiar la dirección «De la web a Vrbo» del panel y pegarla en Vrbo → «Importar calendario».
+- [ ] Dejar como está el calendario de Booking que ya importa Vrbo (así Vrbo sigue viendo las
+      reservas de Booking) y, en Booking, el de homeaway.es pasará a sobrar: la web ya hará de puente.
 
 ## 4. Revisar y decidir
 - [x] Varios días entre semana: 20 % de descuento en esos días (decidido el 17/12/2026).
