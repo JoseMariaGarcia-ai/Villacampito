@@ -308,3 +308,10 @@ export const bookingCopias = mysqlTable("bookingCopias", {
   fecha: varchar("fecha", { length: 10 }).primaryKey(),
   creadoAt: timestamp("creadoAt").defaultNow().notNull(),
 });
+
+/** Ajustes guardados por el propio servidor (p. ej. el secreto del aviso de Stripe). */
+export const configuracion = mysqlTable("configuracion", {
+  clave: varchar("clave", { length: 64 }).primaryKey(),
+  valor: text("valor"),
+  actualizadoAt: timestamp("actualizadoAt").defaultNow().onUpdateNow().notNull(),
+});

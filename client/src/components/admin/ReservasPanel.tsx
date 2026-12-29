@@ -5,7 +5,7 @@
  */
 
 import { useState } from "react";
-import { Loader2, Trash2, Send, Star, UserCheck, RefreshCw, Copy, Link2 } from "lucide-react";
+import { Loader2, Trash2, Send, Star, UserCheck, RefreshCw, Copy, Link2, CreditCard } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import PreciosPorDia from "./PreciosPorDia";
 import { diasEntre, euros, fechaCorta, esFechaValida, sumarDias } from "@shared/tarifas";
@@ -134,6 +134,7 @@ export default function ReservasPanel({ password }: { password: string }) {
         )}
       </section>
 
+      <ConexionStripe password={password} />
       <SincronizacionBooking password={password} />
 
       <PreciosPorDia password={password} />
@@ -229,6 +230,58 @@ function FechasEspeciales({ password }: { password: string }) {
 
 function fechaHora(iso: string): string {
   return new Date(iso).toLocaleString("es-ES", { timeZone: "Europe/Madrid", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+}
+
+/** Estado de Stripe (cobro de las reservas) y botón para crear el aviso de pago. */
+function ConexionStripe({ password }: { password: string }) {
+  const utils = trpc.useUtils();
+  const estado = trpc.reservas.estadoStripe.useQuery({ password }, { refetchOnWindowFocus: false });
+  const crear = trpc.reservas.crearWebhookStripe.useMutation({ onSettled: () => utils.reservas.estadoStripe.invalidate() });
+  const e = estado.data;
+  const fila = (ok: boolean, texto: string) => (
+    <p className={ok ? "text-green-700" : "text-amber-700"}>
+      {ok ? "✓" : "•"} {texto}
+    </p>
+  );
+  return (
+    <section>
+      <h2 className="font-semibold text-gray-800 mb-1 flex items-center gap-2">
+        <CreditCard className="w-4 h-4 text-[#635bff]" /> Cobro con Stripe
+      </h2>
+      {estado.isLoading ? (
+        <Loader2 className="w-5 h-5 animate-spin text-gray-400" />
+      ) : !e ? (
+        <p className="text-sm text-red-600">No se ha podido leer el estado de Stripe.</p>
+      ) : (
+        <div className="border border-gray-200 rounded-lg p-3 text-sm space-y-1">
+          {fila(e.clave, e.clave ? `Clave puesta (${e.modo === "real" ? "cobros reales" : "modo de pruebas: no cobra de verdad"})` : "Falta la clave: ponla en Railway como STRIPE_SECRET_KEY")}
+          {e.cuenta && (
+            <>
+              {fila(e.cuenta.cobrosActivos, e.cuenta.cobrosActivos ? `Cuenta lista para cobrar${e.cuenta.nombre ? ` (${e.cuenta.nombre})` : ""}` : "La cuenta aún no puede cobrar: termina de activarla en Stripe")}
+              {fila(e.cuenta.pagosActivos, e.cuenta.pagosActivos ? "Transferencias a tu banco activas" : "Falta la cuenta bancaria para recibir el dinero")}
+            </>
+          )}
+          {e.clave &&
+            fila(
+              e.aviso.enStripe && e.aviso.activo && e.aviso.eventosCompletos && !!e.aviso.secreto,
+              e.aviso.enStripe && e.aviso.secreto ? "Aviso de pago creado" : "Falta el aviso de pago (pulsa el botón)"
+            )}
+          {e.error && <p className="text-xs text-red-600">{e.error}</p>}
+          {e.clave && !(e.aviso.enStripe && e.aviso.secreto) && (
+            <button
+              type="button"
+              onClick={() => crear.mutate({ password })}
+              disabled={crear.isPending}
+              className="mt-2 bg-[#635bff] text-white px-3 py-1.5 rounded-lg text-sm disabled:opacity-50"
+            >
+              {crear.isPending ? "Creando…" : "Crear el aviso de pago en Stripe"}
+            </button>
+          )}
+          {crear.error && <p className="text-xs text-red-600">{crear.error.message}</p>}
+        </div>
+      )}
+    </section>
+  );
 }
 
 /** Conectar el calendario con Booking (iCal en los dos sentidos). */

@@ -220,6 +220,11 @@ async function runMigrations() {
         if (e?.code !== "ER_DUP_FIELDNAME") console.warn("[DB] sincronizaciones:", e?.message ?? e);
       }
     }
+    await conn.execute(`CREATE TABLE IF NOT EXISTS \`configuracion\` (
+      \`clave\` VARCHAR(64) NOT NULL PRIMARY KEY,
+      \`valor\` TEXT NULL,
+      \`actualizadoAt\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+    )`);
     await conn.execute(`CREATE TABLE IF NOT EXISTS \`bookingCopias\` (
       \`fecha\` VARCHAR(10) NOT NULL PRIMARY KEY,
       \`creadoAt\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -282,7 +287,8 @@ async function startServer() {
   // Aviso de Stripe: necesita el cuerpo tal cual para comprobar la firma,
   // así que va ANTES de express.json().
   app.post("/api/stripe/webhook", express.raw({ type: "*/*", limit: "1mb" }), async (req, res) => {
-    const secreto = process.env.STRIPE_WEBHOOK_SECRET?.trim();
+    const { secretoWebhookStripe } = await import("../stripeAjustes");
+    const secreto = await secretoWebhookStripe().catch(() => null);
     const cuerpo = Buffer.isBuffer(req.body) ? req.body.toString("utf8") : "";
     if (!secreto || !firmaWebhookValida(cuerpo, req.headers["stripe-signature"] as string | undefined, secreto)) {
       res.status(400).json({ error: "Firma no válida" });
