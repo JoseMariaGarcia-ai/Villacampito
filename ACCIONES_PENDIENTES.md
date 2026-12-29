@@ -70,6 +70,11 @@ Lo que hago yo:
   calendario de Vrbo cada 15 minutos, con los mismos avisos de doble reserva, y añadir su apartado
   en el panel.
 - Dar una dirección «De la web a Vrbo» (la misma idea que la de Booking).
+- **La web como respaldo entre plataformas** (decidido el 29/12/2026): que el calendario que la web
+  da a Booking incluya también las reservas de Vrbo, y el que da a Vrbo las de Booking. Nunca se le
+  devuelven a una plataforma sus propias fechas, para que no haya bucles. Así, aunque falle la
+  conexión directa Booking ↔ Vrbo, ninguna reserva se queda sin cerrar en algún sitio. Revisar los
+  avisos de doble reserva para que no salten con las fechas reenviadas.
 
 Lo que haces tú (o Chrome) cuando esté listo:
 - [ ] Vrbo (panel de propietario) → Calendario → Importar/Exportar calendario → «Exportar»: copiar
