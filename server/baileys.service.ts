@@ -770,7 +770,7 @@ const colaPorChat = new Map<string, Promise<void>>();
 const intentosPorMensaje = new Map<number, number>();
 /** Tope de respuestas de la IA por conversación y día (evita un gasto sin límite). */
 const MAX_RESPUESTAS_IA_DIA = 40;
-const topeAvisado = new Set<number>();
+const topeAvisado = new Set<string>();
 
 function encolarRespuesta(jid: string, conversationId: number, mensajeId: number | null, body: string) {
   if (mensajeId != null) intentosPorMensaje.set(mensajeId, (intentosPorMensaje.get(mensajeId) ?? 0) + 1);
@@ -836,8 +836,10 @@ async function responderConIA(jid: string, conversationId: number, mensajeId: nu
   if (!(await puedeContestar(jid, conversationId, mensajeId))) return;
   if ((await respuestasIAHoy(conversationId)) >= MAX_RESPUESTAS_IA_DIA) {
     console.warn(`[Baileys] Tope de ${MAX_RESPUESTAS_IA_DIA} respuestas de la IA hoy en ${jid}: contesta una persona`);
-    if (!topeAvisado.has(conversationId)) {
-      topeAvisado.add(conversationId);
+    const claveTope = `${conversationId}|${new Date().toISOString().slice(0, 10)}`;
+    if (!topeAvisado.has(claveTope)) {
+      if (topeAvisado.size > 500) topeAvisado.clear();
+      topeAvisado.add(claveTope);
       await avisarDueno("FlavIA ha dejado de contestar en un chat", [
         `La conversación ${jid.split("@")[0]} ha llegado hoy a ${MAX_RESPUESTAS_IA_DIA} respuestas de la IA y FlavIA deja de contestar ahí hasta mañana.`,
         "Míralo en el panel → WhatsApp y contesta tú si hace falta.",

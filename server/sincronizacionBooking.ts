@@ -155,7 +155,7 @@ async function esperarLectura() {
   for (let l = enCurso; l; l = enCurso) await l.catch(() => undefined);
 }
 
-function lanzar(opciones: { direccionNueva?: boolean } = {}): Promise<Resultado> {
+function lanzar(opciones: { direccionNueva?: boolean; bajoDemanda?: boolean } = {}): Promise<Resultado> {
   const lectura: Promise<Resultado> = sincronizar(opciones).finally(() => {
     if (enCurso === lectura) enCurso = null;
   });
@@ -174,7 +174,7 @@ export async function leerBookingSiAntigua(maxEdadMs: number): Promise<void> {
   if (!fila || !urlBooking(fila)) return;
   const ultima = fila.ultimoIntentoAt ? new Date(fila.ultimoIntentoAt).getTime() : 0;
   if (Date.now() - ultima < maxEdadMs) return;
-  await sincronizarBooking();
+  await (enCurso ?? lanzar({ bajoDemanda: true }));
 }
 
 /** Lecturas iguales seguidas que hacen falta para dar por buena una caída grande de noches. */
@@ -222,7 +222,7 @@ async function descargar(url: string): Promise<string> {
 
 class DireccionCambiada extends Error {}
 
-async function sincronizar(opciones: { direccionNueva?: boolean }): Promise<Resultado> {
+async function sincronizar(opciones: { direccionNueva?: boolean; bajoDemanda?: boolean }): Promise<Resultado> {
   const db = await getDb();
   if (!db) return { ok: false, error: "La base de datos no está disponible" };
   const fila = await filaSincronizacion();
@@ -262,7 +262,9 @@ async function sincronizar(opciones: { direccionNueva?: boolean }): Promise<Resu
       const [huellaGuardada, vecesGuardadas] = String(ahora[0]?.caidaHuella ?? "").split(":");
       const veces = huellaGuardada === huella ? Number(vecesGuardadas) || 1 : 0;
       const caida = !opciones.direccionNueva && antes.length >= 2 && futurasAhora.length < antes.length / 2;
-      dudosa = caida && veces + 1 < LECTURAS_PARA_CONFIRMAR_CAIDA;
+      // Las lecturas al reservar o pagar (bajo demanda) no cuentan para confirmar una
+      // caída: tienen que ser las lecturas periódicas, separadas 15 minutos.
+      dudosa = caida && (opciones.bajoDemanda || veces + 1 < LECTURAS_PARA_CONFIRMAR_CAIDA);
       caidaConfirmada = caida && !dudosa;
       const ahoraSet = new Set(futurasAhora);
       nochesAbiertas = antes.map((a) => a.fecha).filter((f) => !ahoraSet.has(f)).sort();
@@ -282,7 +284,11 @@ async function sincronizar(opciones: { direccionNueva?: boolean }): Promise<Resu
         const error = `Booking ha devuelto ${futurasAhora.length} noches ocupadas (antes ${antes.length}): las nuevas ya están cerradas; los días no se abren hasta que ${LECTURAS_PARA_CONFIRMAR_CAIDA} lecturas seguidas digan lo mismo`;
         await tx
           .update(sincronizaciones)
-          .set({ caidaHuella: `${huella}:${veces + 1}`, ultimoIntentoAt: sql`NOW()` as any, ultimoError: error })
+          .set({
+            caidaHuella: opciones.bajoDemanda ? ahora[0]?.caidaHuella ?? null : `${huella}:${veces + 1}`,
+            ultimoIntentoAt: sql`NOW()` as any,
+            ultimoError: error,
+          })
           .where(eq(sincronizaciones.id, ID));
         return;
       }
@@ -516,7 +522,7 @@ async function avisarConflictos(noches: Map<string, string>, yaAvisadas: string,
     "Booking tiene reservados o cerrados días de una reserva de la web:",
     ...Array.from(porReserva.values()).map(
       (r) =>
-        `- ${r.nombre} (${r.estado === "pendiente" ? "estaba pagando: se le ha cerrado el pago" : r.estado}): ${r.fechas.sort().map((f) => fechaLarga(f)).join(", ")}`
+        `- ${r.nombre} (${r.estado === "pendiente" ? "estaba pagando: se intenta cerrar su pago; revisa en el panel si quedó pagada" : r.estado}): ${r.fechas.sort().map((f) => fechaLarga(f)).join(", ")}`
     ),
     "Si en Booking es una reserva, revisa las dos y cancela la que sobre.",
   ];

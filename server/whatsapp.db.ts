@@ -302,7 +302,17 @@ export function textoDelClienteParaIA(body: string | null | undefined): string {
   return t.length > 2000 ? `${t.slice(0, 2000)}… (mensaje recortado)` : t;
 }
 
-/** Respuestas de la IA en esta conversación desde las 00:00 (para el tope diario). */
+/** Las 00:00 de hoy en Madrid, como fecha UTC (para comparar con createdAt). */
+function inicioDelDiaEnMadrid(): Date {
+  const ahora = new Date();
+  const partes = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Madrid", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
+    .formatToParts(ahora)
+    .reduce<Record<string, string>>((acc, p) => ((acc[p.type] = p.value), acc), {});
+  const minutosDesdeMedianoche = Number(partes.hour) * 60 + Number(partes.minute);
+  return new Date(Math.floor(ahora.getTime() / 60000) * 60000 - minutosDesdeMedianoche * 60000);
+}
+
+/** Respuestas de la IA en esta conversación desde las 00:00 de Madrid (para el tope diario). */
 export async function respuestasIAHoy(conversationId: number): Promise<number> {
   const db = await getDb();
   if (!db) return 0;
@@ -313,7 +323,7 @@ export async function respuestasIAHoy(conversationId: number): Promise<number> {
       and(
         eq(whatsappMessages.conversationId, conversationId),
         eq(whatsappMessages.role, "outbound_ai"),
-        rawSql`${whatsappMessages.createdAt} >= CURDATE()`
+        rawSql`${whatsappMessages.createdAt} >= ${inicioDelDiaEnMadrid()}`
       )
     );
   return Number(filas[0]?.n ?? 0);

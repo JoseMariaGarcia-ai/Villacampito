@@ -246,7 +246,7 @@ export type DatosReserva = {
 };
 
 /** Días apartados sin pagar entre todas las reservas a la vez (que nadie bloquee el calendario sin pagar). */
-const MAX_DIAS_APARTADOS = 45;
+const MAX_DIAS_APARTADOS = 60;
 
 /**
  * Antes de apartar días o de confirmar un pago se relee Booking si la última
@@ -281,14 +281,14 @@ export async function crearReservaYPago(d: DatosReserva): Promise<{ url: string;
   // Antes de tocar nada se comprueban fechas e importe (contando como libres
   // los días que este mismo teléfono tiene apartados): un intento con datos
   // malos nunca cierra los pagos abiertos de nadie.
-  await leerBookingSiHaceFalta();
-  exigirPrecio(await cotizarEnServidor(d.primerDia, d.ultimoDia, telefono), d.importeVisto);
-
   // El intento anterior de este mismo navegador (vuelve atrás desde el pago y corrige
-  // algún dato): su código solo lo tiene quien lo creó, así que se cierra.
+  // algún dato, también el teléfono): su código solo lo tiene quien lo creó, así
+  // que se cierra antes de cotizar, para que sus días no le salgan ocupados.
   if (d.codigoAnterior && /^[0-9a-f]{32}$/.test(d.codigoAnterior)) {
     await cancelarReservaPendiente(d.codigoAnterior).catch(() => undefined);
   }
+  await leerBookingSiHaceFalta();
+  exigirPrecio(await cotizarEnServidor(d.primerDia, d.ultimoDia, telefono), d.importeVisto);
   // Si el mismo cliente vuelve atrás desde el pago y lo intenta de nuevo, sus
   // pagos abiertos anteriores se cierran para que no le bloqueen sus propios días.
   await soltarPendientesDelTelefono(telefono, d.telefonoVerificado ? null : email);
@@ -596,7 +596,19 @@ async function avisarUnaVez(r: Reserva, conflicto: string | null) {
   // Al cliente: el vale si la reserva es buena; si hay conflicto, un aviso corto
   // de que su pago ha llegado y que el dueño le contacta (el dueño habla con él).
   if (!conflicto) await confirmarClienteSiFalta(r);
-  else await avisarClienteConflicto(r).catch((err) => console.error("[Reservas] Aviso al cliente en conflicto:", err));
+  else if (!r.confirmacionWaAt && !r.confirmacionEmailAt) {
+    // Una sola vez (se apunta en las marcas del vale, que una reserva en conflicto no usa).
+    const env = await avisarClienteConflicto(r).catch((err) => {
+      console.error("[Reservas] Aviso al cliente en conflicto:", err);
+      return { wa: false, email: false };
+    });
+    if (env.wa || env.email) {
+      await db
+        .update(reservas)
+        .set({ ...(env.wa ? { confirmacionWaAt: new Date() } : {}), ...(env.email ? { confirmacionEmailAt: new Date() } : {}) })
+        .where(eq(reservas.id, r.id));
+    }
+  }
 }
 
 /** Reintenta el aviso al dueño de las reservas pagadas que aún no lo tienen (48 h). */

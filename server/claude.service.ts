@@ -13,6 +13,7 @@ import {
   getMessagesForClaude,
   getConversationById,
   iaContestoHacePoco,
+  textoDelClienteParaIA,
 } from "./whatsapp.db";
 import { fechasOcupadasFuturas, hoyEnMadrid, prepararHistorialClaude, type MensajeClaude } from "./whatsappUtil";
 import {
@@ -80,6 +81,8 @@ type Turno = {
   reservasCliente: ReservaDelCliente[];
   /** Herramientas de precios o calendario usadas en este turno. */
   consultas: number;
+  /** Texto de lo que han devuelto las herramientas en este turno (importes ya respaldados). */
+  resultados: string;
 };
 
 /** Ejecuta una herramienta y devuelve el texto para la IA (con is_error si falla). */
@@ -204,11 +207,11 @@ async function crearReserva(input: Entrada, turno: Turno): Promise<{ texto: stri
 /** Importes en euros del texto («1.500 €», «480 euros»). */
 function importesEnTexto(t: string): number[] {
   const out: number[] = [];
-  const re = /(\d{1,3}(?:[.\s\u00a0]\d{3})+|\d+)(?:,(\d{1,2}))?\s*(?:€|euros?)/gi;
+  const re = /(?<!\d)(\d{1,3}(?:[.\u00a0]\d{3}|\s\d{3}(?!\d))+|\d+)(?:,(\d{1,2}))?\s*(?:€|euros?)/gi;
   let m: RegExpExecArray | null;
   while ((m = re.exec(t))) {
     // La fianza no es un precio de estancia (sale de la información de la casa).
-    const alrededor = t.slice(Math.max(0, m.index - 60), m.index + m[0].length + 30).toLowerCase();
+    const alrededor = t.slice(Math.max(0, m.index - 25), m.index + m[0].length + 15).toLowerCase();
     if (alrededor.includes("fianza")) continue;
     out.push(Number(m[1].replace(/[.\s\u00a0]/g, "")) + (m[2] ? Number(`0.${m[2]}`) : 0));
   }
@@ -216,10 +219,13 @@ function importesEnTexto(t: string): number[] {
 }
 
 /** ¿El texto da algún importe que no salía ya en la conversación? */
-export function precioSinRespaldo(texto: string, historial: Array<{ role: string; content: string }>): boolean {
+export function precioSinRespaldo(texto: string, historial: Array<{ role: string; content: string }>, respaldo = ""): boolean {
   const nuevos = importesEnTexto(texto);
   if (!nuevos.length) return false;
-  const yaDichos = new Set(historial.filter((m) => m.role === "assistant").flatMap((m) => importesEnTexto(m.content)));
+  const yaDichos = new Set([
+    ...historial.filter((m) => m.role === "assistant").flatMap((m) => importesEnTexto(m.content)),
+    ...importesEnTexto(respaldo),
+  ]);
   return nuevos.some((n) => !yaDichos.has(n));
 }
 
@@ -250,7 +256,7 @@ export async function generateReply(conversationId: number, incomingText: string
 
   // Últimos mensajes de la conversación; el que se contesta ya suele estar
   // guardado como último mensaje del cliente y no se repite.
-  const historial = prepararHistorialClaude(history, incomingText);
+  const historial = prepararHistorialClaude(history, textoDelClienteParaIA(incomingText));
   const messages: Anthropic.MessageParam[] = historial.map((m) => ({ role: m.role, content: m.content }));
 
   // cache_control lo admite la API aunque los tipos de esta versión del SDK
@@ -266,7 +272,7 @@ export async function generateReply(conversationId: number, incomingText: string
     i === HERRAMIENTAS.length - 1 ? ({ ...t, cache_control: { type: "ephemeral" } } as unknown as Anthropic.Tool) : t
   );
 
-  const turno: Turno = { conversationId, telefono, historial, reserva: null, reservasCliente, consultas: 0 };
+  const turno: Turno = { conversationId, telefono, historial, reserva: null, reservasCliente, consultas: 0, resultados: "" };
   const soltarSiNueva = async () => {
     if (turno.reserva?.nueva) await cancelarReservaPendiente(turno.reserva.codigo).catch(() => undefined);
   };
@@ -299,6 +305,7 @@ export async function generateReply(conversationId: number, incomingText: string
         const resultados: Anthropic.ToolResultBlockParam[] = [];
         for (const b of llamadas) {
           const r = await ejecutarHerramienta(b.name, (b.input ?? {}) as Entrada, turno);
+          turno.resultados += `\n${r.texto}`;
           resultados.push({ type: "tool_result", tool_use_id: b.id, content: r.texto, ...(r.error ? { is_error: true } : {}) });
         }
         messages.push({ role: "user", content: resultados });
@@ -316,7 +323,16 @@ export async function generateReply(conversationId: number, incomingText: string
       }
       // Un precio sin haber consultado nada en este turno (ni dicho antes en la
       // conversación) puede ser inventado o viejo: se le pide que lo consulte, una vez.
-      if (!avisoPrecio && !ultima && !turno.reserva && turno.consultas === 0 && precioSinRespaldo(textoFinal, historial)) {
+      // Importes que ya están respaldados: los de sus reservas, la información de la casa
+      // (fianza, limpieza…) y lo que devolvieron las herramientas en este turno.
+      // De la información de la casa solo los importes que no son precios de estancia
+      // (las tablas de precios pueden estar desfasadas frente a los del panel).
+      const extrasCasa = knowledge
+        .split("\n")
+        .filter((l) => /fianza|limpieza|mascota|perro|cuna|toalla|s[aá]bana|suplemento|extra/i.test(l))
+        .join("\n");
+      const respaldo = [extrasCasa, turno.resultados, ...reservasCliente.map((r) => `${r.importe} €`)].join("\n");
+      if (!avisoPrecio && !ultima && !turno.reserva && turno.consultas === 0 && precioSinRespaldo(textoFinal, historial, respaldo)) {
         avisoPrecio = true;
         messages.push({ role: "assistant", content: response.content });
         messages.push({

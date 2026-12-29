@@ -5,6 +5,7 @@ import {
   textoCalendario,
   confirmoEsteResumen,
   faltaEnElResumen,
+  clienteConfirma,
   seccionReservasCliente,
   quitarEnlacesDePago,
   PREFIJO_PROPIETARIO,
@@ -224,5 +225,29 @@ describe("FlavIA: el cliente tiene que confirmar el resumen", () => {
     expect(faltaEnElResumen(con("sí"), { ...julio, personas: 6 })).toMatch(/personas/);
     const sinEuros = `Del 5 al 8 de julio. Total 1550. ${condiciones}`;
     expect(confirmoEsteResumen([{ role: "assistant", content: sinEuros }, { role: "user", content: "sí" }], julio)).toBe(false);
+  });
+});
+
+describe("FlavIA: casos de la segunda revisión", () => {
+  const condiciones = "La reserva es firme y no hay devolución. Normas: https://villacampito.com/#normas";
+  const julio = { primerDia: "2027-07-05", ultimoDia: "2027-07-07", importe: 1550, personas: 6 };
+  const con = (resumen: string, respuesta = "sí") => [
+    { role: "assistant" as const, content: resumen },
+    { role: "user" as const, content: respuesta },
+  ];
+  it("sí con frases que llevan un «no» y otras formas de aceptar", () => {
+    for (const r of ["Sí, no hay problema", "Sí, lo confirmo. No tengo dudas", "Quiero reservar", "sip", "sí, mi correo es juan.no@gmail.com"]) {
+      expect(clienteConfirma(r), r).toBe(true);
+    }
+  });
+  it("condiciones o pegas no valen", () => {
+    for (const r of ["Si me dejas pagar la mitad ahora, vale", "si puedo llevar al perro la confirmo", "vale pero somos 5"]) {
+      expect(clienteConfirma(r), r).toBe(false);
+    }
+  });
+  it("adultos y niños suman las personas, y la negrita no estorba", () => {
+    expect(confirmoEsteResumen(con(`Del 5 al 8 de julio, 4 adultos y 2 niños, *1.550* €. ${condiciones}`), julio)).toBe(true);
+    expect(confirmoEsteResumen(con(`Del 5 al 8 de julio, 4 adultos y 2 niños (6 personas), 1.550 €. ${condiciones}`), julio)).toBe(true);
+    expect(faltaEnElResumen(con(`Del 5 al 8 de julio, 5 personas, 1.550 €. ${condiciones}`), julio)).toMatch(/personas/);
   });
 });

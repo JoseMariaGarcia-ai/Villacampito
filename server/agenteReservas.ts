@@ -213,6 +213,16 @@ function contieneNumero(t: string, n: number): boolean {
   return formas.some((f) => new RegExp(`(^|[^\\d,.])${f}(,00)?([^\\d]|$)`).test(t));
 }
 
+/** Números de personas que da el resumen: «6 personas», «4 adultos y 2 niños» (= 4, 6). */
+function personasDelResumen(t: string): number[] {
+  const out: number[] = [];
+  for (const m of Array.from(t.matchAll(/\b(\d+)\s*(personas|huéspedes|huespedes|pax|adultos)\b/g))) out.push(Number(m[1]));
+  const adultos = /\b(\d+)\s*adultos?\b/.exec(t);
+  const ninos = /\b(\d+)\s*(niños|ninos|niño|nino|menores|bebés|bebes)\b/.exec(t);
+  if (adultos && ninos) out.push(Number(adultos[1]) + Number(ninos[1]));
+  return out;
+}
+
 /** ¿Aparece el importe con «€» o «euros» al lado (para no tomar un día por un precio)? */
 function contieneImporte(t: string, n: number): boolean {
   const formas = Number.isInteger(n)
@@ -246,6 +256,7 @@ const AFIRMA_PALABRAS = palabra(
   "s[ií]+|ok|okey|oki|vale|venga|dale|adelante|perfecto|confirm[oa]|confirmado|de acuerdo|correcto|claro|genial|estupendo|reserv[ao]|res[eé]rvala|hazla|lo quiero|me lo quedo|me la quedo"
 );
 const AFIRMA_EMOJI = /👍|✅/;
+const CONDICION = palabra("pero|aunque|si puedo|si me|si es|si se|si no|siempre que|con tal de");
 /** Lo que deja claro que todavía no hay que reservar. */
 const NIEGA = palabra(
   "no|nop|mejor no|d[eé]jalo|espera|esperar|pienso|pensarlo|pensar|piense|cancel\\p{L}*|cambi\\p{L}*|otra fecha|otro d[ií]a|otras fechas|todav[ií]a no|a[uú]n no|luego|despu[eé]s|ma[nñ]ana te digo|ya te digo|ya te aviso"
@@ -253,8 +264,15 @@ const NIEGA = palabra(
 
 /** ¿Lo que ha contestado el cliente al resumen es un sí claro? */
 export function clienteConfirma(respuesta: string): boolean {
-  const t = respuesta.trim();
-  if (!t || !(AFIRMA_PALABRAS.test(t) || AFIRMA_EMOJI.test(t)) || NIEGA.test(t)) return false;
+  const t = respuesta
+    .trim()
+    // Correos y enlaces no cuentan («juan.no@…»).
+    .replace(/\S+@\S+|https?:\/\/\S+/g, " ")
+    // Frases afirmativas que llevan un «no».
+    .replace(/no hay problema|no tengo (ninguna )?duda|no pasa nada|por qu[eé] no/gi, " vale ");
+  if (!t.trim() || !(AFIRMA_PALABRAS.test(t) || AFIRMA_EMOJI.test(t) || /quiero reservar|sip\b/i.test(t)) || NIEGA.test(t)) return false;
+  // Condiciones o pegas: «vale pero somos 5», «si puedo llevar al perro, la confirmo».
+  if (CONDICION.test(t)) return false;
   // Una pregunta solo vale si es sobre cómo pagar («sí, ¿cómo pago?»).
   if (t.includes("?") && !/pag|enlace|tarjeta|link/i.test(t)) return false;
   return true;
@@ -280,14 +298,14 @@ export function faltaEnElResumen(
   if (resumen.includes("checkout.stripe.com") || resumen.includes("💳 Enlace de pago (")) {
     return "tu último mensaje ya llevaba un enlace de pago (para cambiar algo, manda un resumen nuevo)";
   }
-  const minusculas = sinSeparadoresDeMiles(resumen.toLowerCase());
-  const personasDichas = /\b(\d+)\s*(personas|adultos|huéspedes|pax)\b/.exec(minusculas);
+  const minusculas = sinSeparadoresDeMiles(resumen.toLowerCase().replace(/[*_~]/g, ""));
+  const personasDichas = personasDelResumen(minusculas);
   const t = minusculas
     .replace(/\b\d{1,2}(:|h)\d{2}\b/g, " ") // horas (14:00, 14h00)
     .replace(/\b\d{1,2}\s*(h|hrs?|horas)\b/g, " ") // horas («a las 14 h»)
     .replace(/\b\d+\s*(personas|adultos|niños|huéspedes|pax)\b/g, " ");
   const faltas: string[] = [];
-  if (d.personas && personasDichas && Number(personasDichas[1]) !== d.personas) {
+  if (d.personas && personasDichas.length && !personasDichas.includes(d.personas)) {
     faltas.push(`el número de personas correcto (${d.personas})`);
   }
   if (!/devoluci|devuelv|reembols/.test(t)) faltas.push("que la reserva es firme y no hay devolución");
