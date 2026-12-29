@@ -60,7 +60,44 @@ export type SesionCheckout = {
   metadata: Record<string, string>;
 };
 
-export function crearSesionCheckout(p: {
+/** Texto del extracto del cliente para los cobros de la villa (detrás del prefijo de la cuenta). */
+const SUFIJO_EXTRACTO = "VILLACAMPITO";
+/** Stripe admite como mucho 22 caracteres en total: prefijo + "* " + sufijo. */
+const MAX_DESCRIPTOR = 22;
+
+let prefijoCuenta: { valor: string | null; hasta: number } | null = null;
+
+/** Prefijo corto del extracto configurado en la cuenta de Stripe (caché de 1 h). */
+async function prefijoExtracto(): Promise<string | null> {
+  if (prefijoCuenta && prefijoCuenta.hasta > Date.now()) return prefijoCuenta.valor;
+  try {
+    const c = await llamar<any>("GET", "/account");
+    const prefijo =
+      c?.settings?.card_payments?.statement_descriptor_prefix ||
+      String(c?.settings?.payments?.statement_descriptor ?? "").slice(0, 10) ||
+      null;
+    prefijoCuenta = { valor: prefijo ? String(prefijo).trim() : null, hasta: Date.now() + 3_600_000 };
+  } catch (err) {
+    console.warn("[Stripe] No se ha podido leer el prefijo del extracto:", err);
+    prefijoCuenta = { valor: null, hasta: Date.now() + 300_000 };
+  }
+  return prefijoCuenta.valor;
+}
+
+/**
+ * Sufijo para el extracto que cabe con el prefijo de la cuenta: «PREFIJO* VILLACAMPITO»
+ * en 22 caracteres. Sin prefijo conocido no se pone (un sufijo que no cabe haría
+ * fallar el pago).
+ */
+export function sufijoQueCabe(prefijo: string | null, sufijo = SUFIJO_EXTRACTO): string | null {
+  if (!prefijo) return null;
+  const sitio = MAX_DESCRIPTOR - prefijo.length - 2;
+  if (sitio < 4) return null;
+  const recortado = sufijo.slice(0, sitio).trim();
+  return recortado.length >= 4 ? recortado : null;
+}
+
+export async function crearSesionCheckout(p: {
   reservaId: number;
   importeCent: number;
   descripcion: string;
@@ -69,7 +106,8 @@ export function crearSesionCheckout(p: {
   email?: string | null;
   expiraEnSeg: number;
 }): Promise<SesionCheckout> {
-  return llamar<SesionCheckout>(
+  const sufijo = sufijoQueCabe(await prefijoExtracto());
+  const crear = (conSufijo: boolean) => llamar<SesionCheckout>(
     "POST",
     "/checkout/sessions",
     {
@@ -89,14 +127,30 @@ export function crearSesionCheckout(p: {
           },
         },
       ],
-      payment_intent_data: { description: p.descripcion, metadata: { reservaId: String(p.reservaId) } },
+      payment_intent_data: {
+        description: p.descripcion,
+        metadata: { reservaId: String(p.reservaId) },
+        // En el extracto del cliente: «PREFIJO DE LA CUENTA* VILLACAMPITO».
+        statement_descriptor_suffix: conSufijo && sufijo ? sufijo : undefined,
+      },
       customer_email: p.email || undefined,
       success_url: p.urlOk,
       cancel_url: p.urlCancelar,
       expires_at: Math.floor(Date.now() / 1000) + p.expiraEnSeg,
     },
-    `reserva-${p.reservaId}`
+    conSufijo && sufijo ? `reserva-${p.reservaId}` : `reserva-${p.reservaId}-sin-sufijo`
   );
+  if (!sufijo) return crear(false);
+  try {
+    return await crear(true);
+  } catch (err: any) {
+    // Si Stripe no acepta el sufijo, el cliente paga igual (sin él).
+    if (/statement_descriptor/i.test(String(err?.message ?? ""))) {
+      console.warn("[Stripe] Sufijo del extracto rechazado; se abre el pago sin él:", err?.message);
+      return crear(false);
+    }
+    throw err;
+  }
 }
 
 export function leerSesionCheckout(id: string): Promise<SesionCheckout> {

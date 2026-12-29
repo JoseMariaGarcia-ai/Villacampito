@@ -7,6 +7,7 @@
 import { eq } from "drizzle-orm";
 import { getDb } from "./db";
 import { configuracion } from "../drizzle/schema";
+import { sufijoQueCabe } from "./stripe";
 
 const API = "https://api.stripe.com/v1";
 const CLAVE_SECRETO = "stripe_webhook_secret";
@@ -73,7 +74,7 @@ async function endpointsDeLaWeb(): Promise<Endpoint[]> {
 export type EstadoStripe = {
   clave: boolean;
   modo: "real" | "pruebas" | null;
-  cuenta: { nombre: string | null; cobrosActivos: boolean; pagosActivos: boolean; datosCompletos: boolean } | null;
+  cuenta: { nombre: string | null; cobrosActivos: boolean; pagosActivos: boolean; datosCompletos: boolean; extracto: string | null } | null;
   aviso: { enStripe: boolean; activo: boolean; eventosCompletos: boolean; secreto: "variable" | "panel" | null };
   error: string | null;
 };
@@ -97,7 +98,14 @@ export async function estadoStripe(): Promise<EstadoStripe> {
       cobrosActivos: !!c?.charges_enabled,
       pagosActivos: !!c?.payouts_enabled,
       datosCompletos: !!c?.details_submitted,
+      extracto: null,
     };
+    const prefijo =
+      c?.settings?.card_payments?.statement_descriptor_prefix ||
+      String(c?.settings?.payments?.statement_descriptor ?? "").slice(0, 10) ||
+      null;
+    const sufijo = sufijoQueCabe(prefijo ? String(prefijo).trim() : null);
+    estado.cuenta.extracto = prefijo && sufijo ? `${String(prefijo).trim()}* ${sufijo}` : null;
   } catch (err: any) {
     estado.error = String(err?.message ?? err);
   }

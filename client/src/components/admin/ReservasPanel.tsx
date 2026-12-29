@@ -259,6 +259,7 @@ function ConexionStripe({ password }: { password: string }) {
             <>
               {fila(e.cuenta.cobrosActivos, e.cuenta.cobrosActivos ? `Cuenta lista para cobrar${e.cuenta.nombre ? ` (${e.cuenta.nombre})` : ""}` : "La cuenta aún no puede cobrar: termina de activarla en Stripe")}
               {fila(e.cuenta.pagosActivos, e.cuenta.pagosActivos ? "Transferencias a tu banco activas" : "Falta la cuenta bancaria para recibir el dinero")}
+              {fila(!!e.cuenta.extracto, e.cuenta.extracto ? `En el extracto del cliente: «${e.cuenta.extracto}»` : "Sin sufijo en el extracto (falta el descriptor abreviado en Stripe)")}
             </>
           )}
           {e.clave &&

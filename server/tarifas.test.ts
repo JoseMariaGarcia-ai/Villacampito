@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createHmac } from "node:crypto";
 import { cotizar, etiquetaDia, diaSemana, euros, tablaTarifas, textoMinimo } from "../shared/tarifas";
-import { firmaWebhookValida } from "./stripe";
+import { firmaWebhookValida, sufijoQueCabe } from "./stripe";
 
 const ctx = (extra: Partial<Parameters<typeof cotizar>[2]> = {}) => ({
   ocupados: new Set<string>(),
@@ -353,5 +353,15 @@ describe("tercera revisión: cruces", () => {
   it("fecha especial con precio pegada a la semana de agosto", () => {
     const ajustes = new Map([["2026-08-31", { precio: 700, minimo: null }]]);
     expect(precio("2026-08-24", "2026-08-31", { ajustes, especiales: new Set(["2026-08-31"]) })).toBe(3500 + 700);
+  });
+});
+
+describe("sufijo del extracto de Stripe", () => {
+  it("cabe en 22 caracteres con el prefijo de la cuenta", () => {
+    expect(sufijoQueCabe("INF")).toBe("VILLACAMPITO");
+    expect(sufijoQueCabe("INFINITIVE")).toBe("VILLACAMPI");
+    expect(("INFINITIVE* " + sufijoQueCabe("INFINITIVE")).length).toBeLessThanOrEqual(22);
+    expect(sufijoQueCabe(null)).toBeNull();
+    expect(sufijoQueCabe("ABCDEFGHIJKLMNOPQ")).toBeNull();
   });
 });
