@@ -87,6 +87,8 @@ Lo que haces tú (o Chrome) cuando esté listo:
 
 ## 4. Revisar y decidir
 - [x] Varios días entre semana: 20 % de descuento en esos días (decidido el 17/12/2026).
+- [x] Lista de clientes para campañas: entra todo el que escribe por WhatsApp, haya reservado o no
+      (decidido el 29/12/2026). Al mandar una campaña, ofrecer siempre la baja («responde BAJA»).
 - [ ] Revisar el resto de reglas de precio (abajo).
 - [ ] Marcar en el panel → Reservas las fechas con precio especial: Feria, Mundial de
       Motociclismo, Puro Latino, puentes… (ya están Navidad, Nochevieja, Reyes y Semana Santa
