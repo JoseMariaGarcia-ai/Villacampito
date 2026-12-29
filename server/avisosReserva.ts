@@ -45,7 +45,7 @@ export function lineasAviso(r: Pick<Reserva, "nombre" | "telefono" | "email" | "
 
 type Correo = { para: string[]; asunto: string; texto: string; html: string; responderA?: string | null };
 
-async function enviarCorreo(c: Correo): Promise<boolean> {
+export async function enviarCorreo(c: Correo): Promise<boolean> {
   const clave = process.env.RESEND_API_KEY?.trim();
   if (!clave || c.para.length === 0) {
     console.warn("[Avisos] Correo sin enviar: falta RESEND_API_KEY o el destinatario");

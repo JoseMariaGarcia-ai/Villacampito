@@ -357,6 +357,23 @@ export const appRouter = router({
       return { ok: true, dias: r.dias ?? 0, aviso: r.aviso ?? null };
     }),
 
+    /** Panel: correo de prueba al dueño y a info@villacampito.com (comprueba Resend y la recepción). */
+    probarCorreo: adminProcedure.mutation(async () => {
+      const { enviarCorreoAviso, enviarCorreo } = await import("./avisosReserva");
+      const lineas = [
+        "Esto es un correo de prueba de la web de Villa Campito.",
+        "Si te llega, los avisos de reserva y los vales para los clientes ya salen bien.",
+      ];
+      const aviso = await enviarCorreoAviso("Prueba de correo · Villa Campito", lineas);
+      const info = await enviarCorreo({
+        para: ["info@villacampito.com"],
+        asunto: "Prueba de recepción en info@villacampito.com",
+        texto: "Si este correo te llega a tu buzón, lo que escriban los clientes a info@villacampito.com te llegará también.",
+        html: "<p>Si este correo te llega a tu buzón, lo que escriban los clientes a info@villacampito.com te llegará también.</p>",
+      });
+      return { aviso, info };
+    }),
+
     /** Panel: estado de la cuenta de Stripe y del aviso de pago. */
     estadoStripe: adminProcedure.query(async () => {
       const { estadoStripe } = await import("./stripeAjustes");
