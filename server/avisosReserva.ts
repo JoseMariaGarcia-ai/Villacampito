@@ -192,7 +192,7 @@ export async function confirmarAlCliente(
   r: DatosVale,
   yaEnviado: { wa: boolean; email: boolean } = { wa: false, email: false }
 ): Promise<{ wa: boolean; email: boolean }> {
-  const { enviarAvisoWhatsapp } = await import("./baileys.service");
+  const { enviarAvisoWhatsapp } = await import("./whatsapp.service");
   const correo = correoVale(r);
   const [wa, email] = await Promise.all([
     yaEnviado.wa ? Promise.resolve(true) : enviarAvisoWhatsapp(r.telefono, textoWhatsappCliente(r), { guardarEnChat: true }),
@@ -209,7 +209,7 @@ export async function confirmarAlCliente(
  * propietario le contacta, para que no se quede sin saber nada.
  */
 export async function avisarClienteConflicto(r: DatosVale): Promise<{ wa: boolean; email: boolean }> {
-  const { enviarAvisoWhatsapp } = await import("./baileys.service");
+  const { enviarAvisoWhatsapp } = await import("./whatsapp.service");
   const texto = [
     `Hola ${r.nombre.trim().split(/\s+/)[0]}, hemos recibido tu pago de ${euros(r.importeCent / 100)} para Villa Campito (reserva ${localizador(r)}).`,
     "Antes de confirmártela tenemos que revisar un detalle de las fechas. El propietario te escribe o te llama hoy mismo para dejarlo resuelto (cambiar de fechas o devolverte el pago, como prefieras).",
@@ -237,7 +237,7 @@ export async function avisarReservaPagada(r: Reserva, extra?: string): Promise<{
   const lineas = lineasAviso(r);
   if (extra) lineas.unshift(extra);
   const asunto = `Nueva reserva: ${r.nombre}, ${fechaLarga(r.entrada)}`;
-  const { enviarAvisoWhatsapp } = await import("./baileys.service");
+  const { enviarAvisoWhatsapp } = await import("./whatsapp.service");
   const [correo, whatsapp] = await Promise.all([
     enviarCorreoAviso(asunto, lineas, r.email),
     enviarAvisoWhatsapp(
@@ -273,7 +273,7 @@ export async function avisarSolicitudReservaWhatsapp(d: {
     `Correo: ${d.email}`,
   ];
   const asunto = `Quiere reservar por WhatsApp: ${d.nombre}, ${fechaLarga(d.entrada)}`;
-  const { enviarAvisoWhatsapp } = await import("./baileys.service");
+  const { enviarAvisoWhatsapp } = await import("./whatsapp.service");
   const [correo, whatsapp] = await Promise.all([
     enviarCorreoAviso(asunto, lineas, d.email),
     enviarAvisoWhatsapp(
@@ -286,7 +286,7 @@ export async function avisarSolicitudReservaWhatsapp(d: {
 
 /** Aviso general al dueño por correo y WhatsApp (sincronización, conflictos…). */
 export async function avisarDueno(asunto: string, lineas: string[]): Promise<boolean> {
-  const { enviarAvisoWhatsapp } = await import("./baileys.service");
+  const { enviarAvisoWhatsapp } = await import("./whatsapp.service");
   const [correo, whatsapp] = await Promise.all([
     enviarCorreoAviso(asunto, lineas),
     enviarAvisoWhatsapp(process.env.AVISO_WHATSAPP?.trim() || WHATSAPP_DUENO_POR_DEFECTO, [`*${asunto}*`, "", ...lineas].join("\n")),

@@ -16,7 +16,7 @@ import {
 } from "../reservas";
 import { serveStatic, setupVite } from "./vite";
 import { storagePut, UPLOADS_DIR } from "../storage";
-import { startBaileys, startCampaignProcessor, repasarMensajesSinRespuesta } from "../baileys.service";
+import { startCampaignProcessor, repasarMensajesSinRespuesta } from "../whatsapp.service";
 import multer from "multer";
 import mysql, { type Connection } from "mysql2/promise";
 
@@ -297,12 +297,9 @@ async function runMigrations() {
     } catch (err: any) {
       if (err?.code !== "ER_DUP_FIELDNAME") throw err;
     }
-    // Baileys signal-key ids can exceed 64 chars once the prefix is added
-    // (e.g. "baileys-auth-sender-key-<group>@g.us::<user>@lid::0"), which in
-    // strict MySQL makes the INSERT fail and breaks message decryption; and
-    // TEXT (64KB) is tight for app-state sync blobs. MODIFY is idempotent.
-    await conn.execute("ALTER TABLE `whatsappSessions` MODIFY `id` VARCHAR(191) NOT NULL");
-    await conn.execute("ALTER TABLE `whatsappSessions` MODIFY `data` MEDIUMTEXT NOT NULL");
+    // Baileys (conexión por QR) ya no se usa (02/01/2027): se borran sus claves de
+    // sesión guardadas, que ya no sirven y no deben quedarse en la base.
+    await conn.execute("DELETE FROM `whatsappSessions`").catch(() => undefined);
     console.log("[DB] Migrations complete.");
   } catch (err) {
     // Sin el esquema completo el panel solo daría errores: mejor salir con
@@ -404,14 +401,14 @@ async function startServer() {
       }
       await m.apuntarAviso();
       const datos = JSON.parse(cuerpo.toString("utf8"));
-      // Hasta activar «Usar la API oficial» en el panel los mensajes siguen por
-      // Baileys: aquí solo se comprueba que los avisos llegan.
+      // Hasta activar «Usar la API oficial» en el panel no se atiende nada: aquí
+      // solo se comprueba que los avisos llegan.
       if (!(await m.usarMeta())) {
         res.sendStatus(200);
         return;
       }
       const eventos = m.eventosDelAviso(datos, await m.telefonoIdPropio());
-      const { atenderMensajeCliente, registrarMensajeHumano } = await import("../baileys.service");
+      const { atenderMensajeCliente, registrarMensajeHumano } = await import("../whatsapp.service");
       const { getConversationByPhone } = await import("../whatsapp.db");
       const { avisarDueno } = await import("../avisosReserva");
       // Se guarda todo ANTES de contestar a Meta: si algo falla, Meta reintenta
@@ -570,10 +567,6 @@ async function startServer() {
 
   server.listen(port, () => {
     console.log(`Server running on http://localhost:${port}/`);
-    // Start WhatsApp connection (non-blocking)
-    startBaileys().catch((err) =>
-      console.error("[Baileys] Failed to start:", err)
-    );
     startCampaignProcessor();
     // Reservas: fechas especiales por defecto y repaso de las no pagadas.
     sembrarFechasEspeciales().catch((err) => console.error("[Reservas] Fechas especiales:", err));
@@ -583,7 +576,7 @@ async function startServer() {
     setInterval(repasar, 5 * 60_000);
     // Mensajes de WhatsApp que se han quedado sin respuesta (p. ej. por un despliegue).
     setInterval(() => {
-      repasarMensajesSinRespuesta().catch((err) => console.error("[Baileys] Repaso de mensajes sin respuesta:", err));
+      repasarMensajesSinRespuesta().catch((err) => console.error("[WhatsApp] Repaso de mensajes sin respuesta:", err));
     }, 60_000);
     // Calendario de Booking: al arrancar (con margen) y cada 15 minutos.
     // Booking y Vrbo (los canales conectados).

@@ -18,8 +18,11 @@ WhatsApp con el mensaje ya escrito (sin cobro).
 ## 3. WhatsApp
 - El aviso de cada reserva te llega al 629 54 10 73 (variable `AVISO_WHATSAPP` para cambiarlo)
   y la confirmación (vale) al cliente, los dos desde el WhatsApp de la villa conectado al panel.
-- [ ] Mantener ese WhatsApp conectado (panel → WhatsApp). Si está desconectado, el mensaje se
-      vuelve a intentar solo durante 48 horas; el correo sale igual.
+- **Baileys (la conexión por código QR) QUITADO el 02/01/2027** por decisión del dueño. Hasta que
+  Meta active la API oficial (3b), WhatsApp está parado: FlavIA no contesta, los avisos salen solo
+  por correo y las campañas esperan.
+- [ ] En el móvil de la villa: WhatsApp → Dispositivos vinculados → cerrar la sesión del
+      dispositivo que usaba el programa (ya no se usa).
 
 ## 3b. Sustituir Baileys por la API oficial de WhatsApp (Meta, coexistencia) — EN MARCHA (02/01/2027)
 (Apuntado de nuevo el 29/12/2026 a petición del dueño.)
@@ -27,6 +30,8 @@ Objetivo: conectar el número de la villa (640 723 374) directamente con Meta po
 (WhatsApp Cloud API) en modo **coexistencia**: el número sigue funcionando en la app de WhatsApp
 Business del móvil y, a la vez, el programa envía y recibe por la API. Cuando esté conectado y
 probado, se quita Baileys (la conexión actual por código QR, que se cae de vez en cuando).
+**Baileys ya está quitado (02/01/2027):** en cuanto Meta verifique la empresa, conectar y pulsar
+«Usar la API oficial»; hasta entonces WhatsApp no envía ni contesta.
 
 Estado (02/01/2027):
 - [x] Número en la app WhatsApp Business.

@@ -4,7 +4,6 @@ import { normalizarTelefono } from "./whatsappUtil";
 import { corregirTarifas } from "./tarifasConocimiento";
 import { corregirPrompt, PREFIJO_PROPIETARIO } from "./promptAgente";
 import {
-  whatsappSessions,
   whatsappConversations,
   whatsappMessages,
   villaPrompt,
@@ -17,37 +16,6 @@ import {
   type Campaign,
   type CampaignRecipient,
 } from "../drizzle/schema";
-
-/* ── Baileys session persistence ── */
-
-export async function getSession(id: string) {
-  const db = await getDb();
-  if (!db) return null;
-  const rows = await db.select().from(whatsappSessions).where(eq(whatsappSessions.id, id)).limit(1);
-  return rows[0] ?? null;
-}
-
-export async function saveSession(id: string, data: string) {
-  const db = await getDb();
-  if (!db) return;
-  await db
-    .insert(whatsappSessions)
-    .values({ id, data })
-    .onDuplicateKeyUpdate({ set: { data } });
-}
-
-export async function deleteSession(id: string) {
-  const db = await getDb();
-  if (!db) return;
-  await db.delete(whatsappSessions).where(eq(whatsappSessions.id, id));
-}
-
-/** Wipe all persisted Baileys auth data (creds + keys) to force a fresh QR pairing */
-export async function deleteAllSessions(prefix: string) {
-  const db = await getDb();
-  if (!db) return;
-  await db.delete(whatsappSessions).where(like(whatsappSessions.id, `${prefix}%`));
-}
 
 /* ── Conversations ── */
 

@@ -10,8 +10,8 @@
 //   usuario del sistema en la variable META_WA_TOKEN manda sobre el guardado.
 // - Avisos (webhook): /api/whatsapp-meta/webhook, con la firma de Meta
 //   comprobada con el secreto de la app (META_WA_APP_SECRET, solo en Railway).
-// - Mientras no se active «Usar la API oficial» en el panel, todo sigue por
-//   Baileys; los avisos de Meta se guardan igual para poder comprobarlo.
+// - Mientras no se active «Usar la API oficial» en el panel, WhatsApp está
+//   parado; los avisos de Meta se guardan igual para poder comprobarlo.
 
 import { createHmac, randomBytes, timingSafeEqual } from "crypto";
 import { eq, inArray } from "drizzle-orm";
@@ -178,7 +178,7 @@ export async function completarRegistro(datos: { code: string; wabaId?: string |
   }
 }
 
-/** Activa o desactiva el envío y la recepción por la API oficial (Baileys deja de usarse). */
+/** Activa o desactiva el envío y la recepción por la API oficial (Baileys ya no existe: sin ella no sale nada por WhatsApp). */
 export async function activarMeta(activo: boolean): Promise<{ ok: boolean; error?: string }> {
   const a = await ajustesMeta(true);
   if (activo && (!a.token || !a.telefonoId)) return { ok: false, error: "Primero hay que conectar el número con «Conectar WhatsApp»." };

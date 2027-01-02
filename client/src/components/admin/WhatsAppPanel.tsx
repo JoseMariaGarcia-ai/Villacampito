@@ -14,12 +14,10 @@ import {
   WifiOff,
   Loader2,
   Send,
-  RefreshCw,
   Bot,
   User,
   Settings,
   ChevronLeft,
-  QrCode,
   Megaphone,
 } from "lucide-react";
 import CampaignsPanel from "./CampaignsPanel";
@@ -43,17 +41,9 @@ export default function WhatsAppPanel({ password }: Props) {
   const [replyText, setReplyText] = useState("");
   const [promptText, setPromptText] = useState("");
   const [knowledgeText, setKnowledgeText] = useState("");
-  const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   // ── Queries ──────────────────────────────────────────────────────────────
-
-  const status = trpc.whatsapp.status.useQuery(
-    { password },
-    // Poll faster while a QR / pairing is in progress: the QR rotates every
-    // ~20s on later cycles, and the pairing itself resolves in seconds.
-    { refetchInterval: (q) => (q.state.data?.status === "open" ? 10000 : 2500) }
-  );
 
   const conversations = trpc.whatsapp.conversations.useQuery(
     { password },
@@ -79,22 +69,6 @@ export default function WhatsAppPanel({ password }: Props) {
     }
   }, [aiConfig.data]);
 
-  // ── Render QR client-side ────────────────────────────────────────────────
-
-  useEffect(() => {
-    const qr = status.data?.qr;
-    if (!qr) { setQrDataUrl(null); return; }
-    // Baileys rotates the QR every ~20-60s; if an older render resolves after
-    // a newer one we'd show a code that is already expired. Ignore stale results.
-    let cancelled = false;
-    import("qrcode").then((mod) => {
-      mod.default.toDataURL(qr, { width: 320, margin: 2, errorCorrectionLevel: "M" })
-        .then((url) => { if (!cancelled) setQrDataUrl(url); })
-        .catch(() => { if (!cancelled) setQrDataUrl(null); });
-    }).catch(() => { if (!cancelled) setQrDataUrl(null); });
-    return () => { cancelled = true; };
-  }, [status.data?.qr]);
-
   // ── Auto-scroll messages ─────────────────────────────────────────────────
 
   useEffect(() => {
@@ -102,16 +76,6 @@ export default function WhatsAppPanel({ password }: Props) {
   }, [messages.data]);
 
   // ── Mutations ────────────────────────────────────────────────────────────
-
-  const reconnect = trpc.whatsapp.reconnect.useMutation({
-    onSuccess: () => { toast.success("Reconectando..."); status.refetch(); },
-    onError: (e) => toast.error(e.message),
-  });
-
-  const resetSession = trpc.whatsapp.resetSession.useMutation({
-    onSuccess: () => { toast.success("Sesión reseteada, generando nuevo QR..."); status.refetch(); },
-    onError: (e) => toast.error(e.message),
-  });
 
   const sendMessage = trpc.whatsapp.sendMessage.useMutation({
     onSuccess: () => {
@@ -168,14 +132,13 @@ export default function WhatsAppPanel({ password }: Props) {
 
   const selectedConv = conversations.data?.find((c) => c.id === selectedConvId);
   const meta = trpc.whatsapp.metaEstado.useQuery({ password }, { refetchInterval: 30_000 });
-  // Con la API oficial en uso no hay código QR: cuenta como conectado.
-  const st = meta.data?.activo ? "open" : status.data?.status ?? "disconnected";
+  // WhatsApp va solo por la API oficial de Meta (Baileys se quitó el 02/01/2027).
+  const st: "open" | "disconnected" = meta.data?.activo ? "open" : "disconnected";
 
   // ── Status badge ─────────────────────────────────────────────────────────
 
   const statusBadge = {
     open: <Badge className="bg-green-100 text-green-800 gap-1"><Wifi className="w-3 h-3" />Conectado</Badge>,
-    connecting: <Badge className="bg-yellow-100 text-yellow-800 gap-1"><Loader2 className="w-3 h-3 animate-spin" />Conectando</Badge>,
     disconnected: <Badge className="bg-red-100 text-red-800 gap-1"><WifiOff className="w-3 h-3" />Desconectado</Badge>,
   }[st];
 
@@ -215,76 +178,9 @@ export default function WhatsAppPanel({ password }: Props) {
 
       <WhatsAppMeta password={password} />
 
-      {/* QR code section */}
-      {st === "connecting" && !status.data?.qr && (
-        <div className="flex flex-col items-center gap-3 py-8 bg-yellow-50 border-b border-yellow-100">
-          <Loader2 className="w-6 h-6 animate-spin text-yellow-600" />
-          <p className="text-sm text-yellow-800 font-medium">
-            {status.data?.message ?? (status.data?.hasStoredSession ? "Restaurando sesión…" : "Generando código QR…")}
-          </p>
-          <p className="text-xs text-yellow-600">Espera unos segundos</p>
-        </div>
-      )}
-
-      {status.data?.qr && (
-        <div className="flex flex-col items-center gap-3 py-8 bg-yellow-50 border-b border-yellow-100">
-          <QrCode className="w-5 h-5 text-yellow-700" />
-          <p className="text-sm text-yellow-800 font-medium">Escanea este código con WhatsApp</p>
-          {qrDataUrl ? (
-            <img
-              src={qrDataUrl}
-              alt="Código QR de WhatsApp"
-              className="rounded-lg border border-yellow-200 bg-white p-3"
-              style={{ width: 320, height: 320 }}
-            />
-          ) : (
-            <div className="w-80 h-80 flex items-center justify-center bg-white rounded-lg border border-yellow-200">
-              <Loader2 className="w-6 h-6 animate-spin text-yellow-600" />
-            </div>
-          )}
-          <p className="text-xs text-yellow-600">Abre WhatsApp → Dispositivos vinculados → Vincular dispositivo</p>
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => resetSession.mutate({ password })}
-            disabled={resetSession.isPending}
-            className="text-yellow-700 hover:text-yellow-900"
-          >
-            <RefreshCw className={`w-3 h-3 mr-1 ${resetSession.isPending ? "animate-spin" : ""}`} />
-            ¿No conecta tras escanear? Resetear sesión
-          </Button>
-        </div>
-      )}
-
-      {/* Disconnected banner */}
-      {st === "disconnected" && !status.data?.qr && (
-        <div className="flex items-center justify-between px-6 py-3 bg-red-50 border-b border-red-100">
-          <div>
-            <p className="text-sm text-red-700">WhatsApp desconectado</p>
-            {status.data?.message && (
-              <p className="text-xs text-red-500 mt-0.5">{status.data.message}</p>
-            )}
-          </div>
-          <div className="flex items-center gap-2">
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => reconnect.mutate({ password })}
-              disabled={reconnect.isPending}
-            >
-              <RefreshCw className={`w-3 h-3 mr-1 ${reconnect.isPending ? "animate-spin" : ""}`} />
-              Reconectar
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => resetSession.mutate({ password })}
-              disabled={resetSession.isPending}
-            >
-              <RefreshCw className={`w-3 h-3 mr-1 ${resetSession.isPending ? "animate-spin" : ""}`} />
-              Resetear sesión
-            </Button>
-          </div>
+      {st === "disconnected" && (
+        <div className="px-6 py-3 bg-amber-50 border-b border-amber-100 text-sm text-amber-800">
+          WhatsApp está parado hasta que se active la API oficial de Meta (arriba): FlavIA no contesta y los avisos salen solo por correo.
         </div>
       )}
 

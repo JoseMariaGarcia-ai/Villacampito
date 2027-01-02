@@ -225,18 +225,19 @@ export default function WhatsAppMeta({ password }: { password: string }) {
                 type="button"
                 disabled={activar.isPending}
                 onClick={() => {
-                  if (window.confirm("¿Volver a Baileys (conexión por código QR)?")) activar.mutate({ password, activo: false });
+                  if (window.confirm("¿Dejar de usar la API oficial? WhatsApp se quedará parado: FlavIA no contestará y los avisos irán solo por correo."))
+                    activar.mutate({ password, activo: false });
                 }}
                 className="border border-gray-300 px-3 py-1.5 rounded-lg disabled:opacity-50"
               >
-                Volver a Baileys
+                Pausar WhatsApp
               </button>
             ) : (
               <button
                 type="button"
                 disabled={activar.isPending || !e.ultimoAviso}
                 onClick={() => {
-                  if (window.confirm("¿Usar la API oficial? FlavIA y el panel enviarán y recibirán por Meta y Baileys se desconecta.")) {
+                  if (window.confirm("¿Usar la API oficial? FlavIA y el panel enviarán y recibirán por Meta.")) {
                     activar.mutate({ password, activo: true });
                   }
                 }}
