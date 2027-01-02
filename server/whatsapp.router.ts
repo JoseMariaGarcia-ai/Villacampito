@@ -45,6 +45,38 @@ const adminProcedure = publicProcedure
   });
 
 export const whatsappRouter = router({
+  /** API oficial de Meta: estado de la conexión. */
+  metaEstado: adminProcedure.query(async () => {
+    const { estadoMeta } = await import("./whatsappMeta");
+    return estadoMeta();
+  }),
+  /** API oficial: final del registro integrado (el código y los identificadores que da Meta). */
+  metaCompletarRegistro: adminProcedure
+    .input(z.object({ code: z.string().min(10).max(2000), wabaId: z.string().max(30).nullish(), telefonoId: z.string().max(30).nullish() }))
+    .mutation(async ({ input }) => {
+      const { completarRegistro } = await import("./whatsappMeta");
+      const r = await completarRegistro(input);
+      if (!r.ok) throw new TRPCError({ code: "BAD_REQUEST", message: r.error ?? "No se ha podido conectar" });
+      return r;
+    }),
+  /** API oficial: activar o desactivar (al activar, Baileys se desconecta). */
+  metaActivar: adminProcedure.input(z.object({ activo: z.boolean() })).mutation(async ({ input }) => {
+    const { activarMeta, estadoMeta } = await import("./whatsappMeta");
+    const b = await import("./baileys.service");
+    // Al activar, Baileys se para ANTES: nunca contestan los dos canales a la vez.
+    if (input.activo) {
+      const e = await estadoMeta();
+      if (!e.conectado) throw new TRPCError({ code: "BAD_REQUEST", message: "Primero hay que conectar el número con «Conectar WhatsApp»." });
+      await b.pararBaileys();
+    }
+    const r = await activarMeta(input.activo);
+    if (!r.ok) {
+      if (input.activo) b.startBaileys(true).catch(() => undefined);
+      throw new TRPCError({ code: "BAD_REQUEST", message: r.error ?? "No se ha podido cambiar" });
+    }
+    if (!input.activo) b.startBaileys(true).catch((err) => console.error("[Baileys] Arranque tras volver de la API oficial:", err));
+    return r;
+  }),
 
   // ── Connection status ──────────────────────────────────────────────────────
 

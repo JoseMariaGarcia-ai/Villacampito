@@ -349,6 +349,72 @@ async function startServer() {
     }
   });
 
+  // Avisos de WhatsApp por la API oficial de Meta: la firma se comprueba sobre el
+  // cuerpo tal cual llega, así que también va antes de express.json().
+  app.get("/api/whatsapp-meta/webhook", async (req, res) => {
+    try {
+      const { tokenVerificacion } = await import("../whatsappMeta");
+      const token = String(req.query["hub.verify_token"] ?? "");
+      const esperado = await tokenVerificacion();
+      if (req.query["hub.mode"] === "subscribe" && token && token === esperado) {
+        res.status(200).type("text/plain").send(String(req.query["hub.challenge"] ?? ""));
+        return;
+      }
+    } catch (err) {
+      console.error("[WhatsApp Meta] Comprobación del aviso:", err);
+    }
+    res.sendStatus(403);
+  });
+  app.post("/api/whatsapp-meta/webhook", express.raw({ type: "*/*", limit: "2mb" }), async (req, res) => {
+    try {
+      const m = await import("../whatsappMeta");
+      const cuerpo = Buffer.isBuffer(req.body) ? req.body : Buffer.from("");
+      if (!m.firmaValida(cuerpo, req.headers["x-hub-signature-256"] as string | undefined)) {
+        res.sendStatus(401);
+        return;
+      }
+      await m.apuntarAviso();
+      const datos = JSON.parse(cuerpo.toString("utf8"));
+      // Hasta activar «Usar la API oficial» en el panel los mensajes siguen por
+      // Baileys: aquí solo se comprueba que los avisos llegan.
+      if (!(await m.usarMeta())) {
+        res.sendStatus(200);
+        return;
+      }
+      const eventos = m.eventosDelAviso(datos, await m.telefonoIdPropio());
+      const { atenderMensajeCliente, registrarMensajeHumano } = await import("../baileys.service");
+      const { getConversationByPhone } = await import("../whatsapp.db");
+      const { avisarDueno } = await import("../avisosReserva");
+      // Se guarda todo ANTES de contestar a Meta: si algo falla, Meta reintenta
+      // (los repetidos se descartan por su identificador). La IA va en cola aparte.
+      for (const e of eventos) {
+        if (e.tipo === "fallido") {
+          console.warn(`[WhatsApp Meta] Mensaje no entregado a ${e.telefono}: ${e.codigo ?? "?"} ${e.motivo}`);
+          await avisarDueno("Un WhatsApp no se ha podido entregar", [
+            `Meta no ha entregado un mensaje a ${e.telefono}: ${e.motivo}${e.codigo === 131047 ? " (han pasado más de 24 horas desde su último mensaje)" : ""}.`,
+            "Si era importante, escríbele tú desde el móvil o por correo.",
+          ]).catch(() => false);
+          continue;
+        }
+        const antiguedad = e.segundos ? Date.now() - e.segundos * 1000 : 0;
+        // Cliente: más de 30 min (reintentos de Meta tras un corte) no se contesta.
+        // Persona desde el móvil: más de 5 min no pausa la IA desde ahora.
+        if (antiguedad > (e.tipo === "cliente" ? 30 : 5) * 60_000) continue;
+        const conv = await getConversationByPhone(e.telefono);
+        const jid = conv?.jid ?? `${e.telefono}@s.whatsapp.net`;
+        if (e.tipo === "cliente") {
+          await atenderMensajeCliente({ jid, telefono: e.telefono, nombre: e.nombre || e.telefono, body: e.texto, waId: e.id });
+        } else {
+          await registrarMensajeHumano({ jid, telefono: e.telefono, texto: e.texto, waId: e.id });
+        }
+      }
+      res.sendStatus(200);
+    } catch (err) {
+      console.error("[WhatsApp Meta] Aviso no procesado:", err);
+      if (!res.headersSent) res.sendStatus(500);
+    }
+  });
+
   app.use(express.json({ limit: "1mb" }));
   app.use(express.urlencoded({ limit: "1mb", extended: true }));
 

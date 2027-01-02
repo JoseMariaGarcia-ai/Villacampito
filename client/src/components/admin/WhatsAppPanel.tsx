@@ -23,6 +23,7 @@ import {
   Megaphone,
 } from "lucide-react";
 import CampaignsPanel from "./CampaignsPanel";
+import WhatsAppMeta from "./WhatsAppMeta";
 
 type Props = { password: string };
 
@@ -166,7 +167,9 @@ export default function WhatsAppPanel({ password }: Props) {
   };
 
   const selectedConv = conversations.data?.find((c) => c.id === selectedConvId);
-  const st = status.data?.status ?? "disconnected";
+  const meta = trpc.whatsapp.metaEstado.useQuery({ password }, { refetchInterval: 30_000 });
+  // Con la API oficial en uso no hay código QR: cuenta como conectado.
+  const st = meta.data?.activo ? "open" : status.data?.status ?? "disconnected";
 
   // ── Status badge ─────────────────────────────────────────────────────────
 
@@ -209,6 +212,8 @@ export default function WhatsAppPanel({ password }: Props) {
           </button>
         </div>
       </div>
+
+      <WhatsAppMeta password={password} />
 
       {/* QR code section */}
       {st === "connecting" && !status.data?.qr && (

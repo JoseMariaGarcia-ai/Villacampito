@@ -38,6 +38,7 @@ import {
 import { generateReply, type RespuestaIA } from "./claude.service";
 import { cancelarReservaPendiente } from "./reservas";
 import { createClientIfNotExists, getDb } from "./db";
+import { usarMeta, usarMetaCache, enviarTextoMeta, esFueraDeVentana, dentroDeVentana, avisarSiTokenMalo } from "./whatsappMeta";
 
 const AUTH_KEY_PREFIX = "baileys-auth-";
 
@@ -322,6 +323,24 @@ function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
 }
 
 /** Wipe stored Baileys credentials so the next startBaileys() gets a fresh QR pairing */
+/**
+ * Con la API oficial activada: cierra la conexión de Baileys sin borrar la
+ * sesión (si se vuelve a Baileys, reconecta sin escanear otra vez).
+ */
+export async function pararBaileys() {
+  startGeneration++;
+  clearReconnectTimer();
+  clearWatchdog();
+  if (startPromise) await startPromise.catch(() => undefined);
+  const old = sock;
+  sock = null;
+  if (old) discardSocket(old);
+  await flushAuthWrites();
+  connectionStatus = "disconnected";
+  statusMessage = "Desactivado: WhatsApp va por la API oficial de Meta";
+  qrCode = null;
+}
+
 export async function resetBaileysSession() {
   // Invalidate any in-flight start first, and wait for it to notice, so it
   // can't finish after we wipe the DB and write the old creds straight back.
@@ -358,6 +377,11 @@ export async function resetBaileysSession() {
 }
 
 export async function startBaileys(isManual = false): Promise<WASocket | null> {
+  // Con la API oficial activada, Baileys no se conecta (el número va por Meta).
+  if (await usarMeta().catch(() => false)) {
+    console.log("[Baileys] API oficial de WhatsApp activada: Baileys no se conecta");
+    return null;
+  }
   // Prevent overlapping connection attempts (startup racing with a panel
   // click, two clicks, a reconnect timer firing during a manual start…).
   // Each unclosed socket consumes a WhatsApp linked-device slot even if never
@@ -716,6 +740,8 @@ function esDuplicado(err: any): boolean {
 
 async function procesarMensaje(msg: any, type: string) {
   if (!msg.message) return;
+  // Con la API oficial activada, los mensajes llegan por los avisos de Meta.
+  if (usarMetaCache()) return;
 
   // Una persona ha escrito desde el móvil (o WhatsApp Web): se guarda en el
   // chat y la IA se calla 30 minutos en esa conversación.
@@ -743,11 +769,19 @@ async function procesarMensaje(msg: any, type: string) {
 
   const telefono = telefonoDelChat(msg.key);
   const pushName = msg.pushName || telefono || jid.split("@")[0];
+  await atenderMensajeCliente({ jid, telefono, nombre: pushName, body, waId: msg.key.id ?? undefined });
+}
 
-  const conversation = await getOrCreateConversation(jid, pushName, telefono ?? undefined);
+/**
+ * Mensaje de un cliente (llegue por Baileys o por la API oficial): se guarda,
+ * se apunta el cliente y, si toca, contesta la IA.
+ */
+export async function atenderMensajeCliente(m: { jid: string; telefono: string | null; nombre: string; body: string; waId?: string }) {
+  const { jid, telefono, nombre, body } = m;
+  const conversation = await getOrCreateConversation(jid, nombre, telefono ?? undefined);
   let mensajeId: number | null;
   try {
-    mensajeId = await saveMessage(conversation.id, "inbound", body, msg.key.id ?? undefined);
+    mensajeId = await saveMessage(conversation.id, "inbound", body, m.waId);
   } catch (err) {
     if (esDuplicado(err)) return; // ya recibido y atendido antes
     throw err;
@@ -756,12 +790,54 @@ async function procesarMensaje(msg: any, type: string) {
 
   // Al directorio de clientes solo con un teléfono de verdad (no el número
   // interno «@lid» de WhatsApp, que no sirve para las campañas).
-  if (telefono) await createClientIfNotExists({ name: pushName, phone: telefono });
+  if (telefono) await createClientIfNotExists({ name: nombre, phone: telefono });
 
   // Un audio, una foto sin texto…: lo atiende una persona desde el panel.
   if (ETIQUETA_ADJUNTO.test(body)) return;
 
-  encolarRespuesta(jid, conversation.id, mensajeId, body);
+  encolarRespuesta(conversation.jid ?? jid, conversation.id, mensajeId, body);
+}
+
+/* ── Canal de envío: API oficial de Meta (si está activada) o Baileys ── */
+
+/** ¿Hay por dónde enviar ahora mismo? */
+function canalConectado(): boolean {
+  return usarMetaCache() || connectionStatus === "open";
+}
+
+/** Teléfono al que escribir por la API oficial para un chat (los «@lid» no son teléfonos). */
+async function telefonoParaEnviar(jid: string): Promise<string> {
+  if (jid.endsWith("@s.whatsapp.net")) return jid.split("@")[0];
+  const conv = await getConversationByJid(jid);
+  if (conv?.phone) return conv.phone;
+  throw new Error("Este chat no tiene teléfono: no se le puede escribir por la API oficial");
+}
+
+/**
+ * Envía un texto por el canal activo. Devuelve el identificador del mensaje.
+ * Con la API oficial y `comprobarVentana`, falla si el cliente no ha escrito en
+ * las últimas 24 h (Meta aceptaría el envío pero no lo entregaría).
+ */
+async function enviarTextoCanal(jid: string, texto: string, opciones: { comprobarVentana?: boolean } = {}): Promise<string> {
+  if (await usarMeta()) {
+    const telefono = await telefonoParaEnviar(jid);
+    if (opciones.comprobarVentana && !(await dentroDeVentana(telefono))) {
+      const err: any = new Error("fuera de las 24 horas");
+      err.codigo = 131047;
+      throw err;
+    }
+    try {
+      return await enviarTextoMeta(telefono, texto);
+    } catch (err) {
+      await avisarSiTokenMalo(err).catch(() => undefined);
+      throw err;
+    }
+  }
+  const s = sock;
+  if (!s || connectionStatus !== "open") throw new Error("WhatsApp no está conectado");
+  const messageId = nuevoIdPropio();
+  await s.sendMessage(jid, { text: texto }, { messageId });
+  return messageId;
 }
 
 /* Una respuesta de la IA a la vez por conversación. */
@@ -792,7 +868,8 @@ function encolarRespuesta(jid: string, conversationId: number, mensajeId: number
  */
 const avisadosSinRespuesta = new Set<number>();
 export async function repasarMensajesSinRespuesta(): Promise<void> {
-  if (connectionStatus !== "open") return;
+  await usarMeta().catch(() => false);
+  if (!canalConectado()) return;
   const pendientes = await mensajesSinRespuesta(60_000, RESPONDER_RECIBIDOS_SIN_CONEXION_MS);
   for (const p of pendientes) {
     if (colaPorChat.has(p.jid)) continue;
@@ -871,13 +948,13 @@ async function responderConIA(jid: string, conversationId: number, mensajeId: nu
       return;
     }
     // Se envía con la conexión ACTUAL (puede haberse reconectado mientras tanto).
-    const s = sock;
-    if (!s || connectionStatus !== "open") {
-      console.warn(`[Baileys] Respuesta de la IA sin enviar en ${jid}: WhatsApp no está conectado`);
+    let messageId: string;
+    try {
+      messageId = await enviarTextoCanal(jid, reply);
+    } catch (err: any) {
+      console.warn(`[WhatsApp] Respuesta de la IA sin enviar en ${jid}:`, err?.message ?? err);
       return;
     }
-    const messageId = nuevoIdPropio();
-    await s.sendMessage(jid, { text: reply }, { messageId });
     enviado = true;
     await saveMessage(conversationId, "outbound_ai", reply, messageId);
     await updateConversationPreview(conversationId, reply, false);
@@ -890,6 +967,24 @@ async function responderConIA(jid: string, conversationId: number, mensajeId: nu
  * Mensaje escrito por una persona desde el móvil: se guarda en el chat como
  * «manual» y la IA de esa conversación se calla MINUTOS_PAUSA_HUMANA minutos.
  */
+/**
+ * Mensaje escrito por una persona desde la app del móvil (llegue por Baileys o
+ * por la API oficial): se guarda como «manual» y la IA se calla en ese chat.
+ */
+export async function registrarMensajeHumano(m: { jid: string; telefono: string | null; texto: string; waId?: string }) {
+  if (m.waId && (await existsMessageWithWaId(m.waId))) return;
+  const conversation = await getOrCreateConversation(m.jid, undefined, m.telefono ?? undefined);
+  await pauseConversationAi(conversation.id, MINUTOS_PAUSA_HUMANA);
+  if (conversation.phone) await pausarIAPorTelefono(conversation.phone, MINUTOS_PAUSA_HUMANA).catch(() => undefined);
+  try {
+    await saveMessage(conversation.id, "outbound_manual", m.texto, m.waId);
+  } catch (err) {
+    if (!esDuplicado(err)) throw err;
+  }
+  await updateConversationPreview(conversation.id, m.texto, false);
+  console.log(`[WhatsApp] Respuesta manual desde el móvil en ${conversation.phone ?? m.jid}: IA en pausa ${MINUTOS_PAUSA_HUMANA} min`);
+}
+
 async function registrarMensajeHumanoDesdeMovil(msg: any, tipo: string) {
   const jid: string | null | undefined = msg.key?.remoteJid;
   if (
@@ -937,6 +1032,7 @@ async function registrarMensajeHumanoDesdeMovil(msg: any, tipo: string) {
  * Rate-limited, and never after an explicit 403 from WhatsApp.
  */
 export function kickstartIfIdle() {
+  if (usarMetaCache()) return;
   if (connectionStatus !== "disconnected") return;
   if (startPromise || reconnectTimer) return;
   if (lastDisconnectCode === 403) return;
@@ -947,12 +1043,14 @@ export function kickstartIfIdle() {
 
 /** Send a manual message from the /admin panel */
 export async function sendManualMessage(jid: string, text: string): Promise<string> {
-  if (!sock || connectionStatus !== "open") {
-    throw new Error("WhatsApp no está conectado");
+  try {
+    return await enviarTextoCanal(jid, text, { comprobarVentana: true });
+  } catch (err: any) {
+    if (esFueraDeVentana(err)) {
+      throw new Error("Han pasado más de 24 horas desde el último mensaje del cliente: WhatsApp solo deja escribirle con una plantilla aprobada.");
+    }
+    throw err;
   }
-  const messageId = nuevoIdPropio();
-  await sock.sendMessage(jid, { text }, { messageId });
-  return messageId;
 }
 
 /**
@@ -965,17 +1063,13 @@ export async function enviarAvisoWhatsapp(
   texto: string,
   opciones: { guardarEnChat?: boolean } = {}
 ): Promise<boolean> {
-  const s = sock;
-  if (!s || connectionStatus !== "open") {
-    console.warn("[Avisos] WhatsApp no está conectado: aviso sin enviar");
-    return false;
-  }
   const tel = telefono.replace(/\D/g, "");
-  const messageId = nuevoIdPropio();
+  let messageId: string;
   try {
-    await s.sendMessage(`${tel}@s.whatsapp.net`, { text: texto }, { messageId });
-  } catch (err) {
-    console.error("[Avisos] No se ha podido enviar el WhatsApp:", err);
+    messageId = await enviarTextoCanal(`${tel}@s.whatsapp.net`, texto, { comprobarVentana: true });
+  } catch (err: any) {
+    // Fuera de las 24 h: hasta tener plantillas aprobadas, ese aviso va solo por correo.
+    console.error("[Avisos] No se ha podido enviar el WhatsApp:", err?.message ?? err);
     return false;
   }
   // El vale de la reserva queda en la conversación del cliente: así FlavIA y
@@ -1000,6 +1094,9 @@ export async function enviarAvisoWhatsapp(
  * Campaigns panel to verify a message looks right before a bulk send.
  */
 export async function sendTestMessage(phone: string, text: string, imageUrl?: string) {
+  if (await usarMeta()) {
+    throw new Error("Con la API oficial, las campañas saldrán con plantillas aprobadas por Meta (aún no están listas).");
+  }
   if (!sock || connectionStatus !== "open") {
     throw new Error("WhatsApp no está conectado");
   }
@@ -1061,6 +1158,9 @@ async function processCampaignQueue() {
   // A slow send (large image, flaky link) can outlast the 15s interval; don't
   // let two ticks pick the same pending recipient and double-send.
   if (campaignTickRunning) return;
+  // Con la API oficial las campañas tienen que salir con plantillas aprobadas por
+  // Meta (aún no montadas): mientras tanto quedan en espera, sin perder nada.
+  if (await usarMeta().catch(() => false)) return;
   campaignTickRunning = true;
   try {
     const {

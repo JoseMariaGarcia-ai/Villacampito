@@ -776,3 +776,31 @@ export async function getCampaignSentCountLast24h(): Promise<number> {
     .where(and(eq(campaignRecipients.status, "sent"), gte(campaignRecipients.sentAt, since)));
   return Number(rows[0]?.count ?? 0);
 }
+
+/**
+ * Último mensaje recibido de un teléfono (en cualquiera de sus conversaciones).
+ * Con la API oficial solo se puede escribir texto libre en las 24 h siguientes.
+ */
+export async function ultimoEntranteDelTelefono(phone: string): Promise<Date | null> {
+  const db = await getDb();
+  if (!db) return null;
+  const tel = normalizarTelefono(phone) ?? phone.replace(/\D/g, "");
+  const rows = await db
+    .select({ at: rawSql<Date | null>`MAX(${whatsappMessages.createdAt})` })
+    .from(whatsappMessages)
+    .innerJoin(whatsappConversations, eq(whatsappConversations.id, whatsappMessages.conversationId))
+    .where(and(eq(whatsappConversations.phone, tel), eq(whatsappMessages.role, "inbound")));
+  const at = rows[0]?.at;
+  return at ? new Date(at) : null;
+}
+
+/** Conversaciones con identificador oculto de WhatsApp («@lid») y sin teléfono conocido. */
+export async function conversacionesSinTelefono(): Promise<number> {
+  const db = await getDb();
+  if (!db) return 0;
+  const rows = await db
+    .select({ n: rawSql<number>`COUNT(*)` })
+    .from(whatsappConversations)
+    .where(and(like(whatsappConversations.jid, "%@lid"), rawSql`${whatsappConversations.phone} IS NULL`));
+  return Number(rows[0]?.n ?? 0);
+}
