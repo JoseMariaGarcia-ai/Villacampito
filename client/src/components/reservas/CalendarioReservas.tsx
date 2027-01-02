@@ -69,8 +69,9 @@ function finMinimo(dia: string, especiales: ReadonlySet<string>, ajustes: Readon
   if (minimo <= 1) return dia;
   // La semana de agosto solo si se empieza en lunes; el fin de semana solo desde viernes o sábado.
   const ds = diaSemana(dia);
-  if (minimo === 7 && ds !== 1 && !ajustes.get(dia)?.minimo) return dia;
-  if (minimo === 2 && ds === 0 && !ajustes.get(dia)?.minimo) return dia;
+  const aMano = !!ajustes.get(dia)?.minimo || !!ajustes.get(dia)?.incluir?.length;
+  if (minimo === 7 && ds !== 1 && !aMano) return dia;
+  if (minimo === 2 && ds === 0 && !aMano) return dia;
   return sumarDias(dia, minimo - 1);
 }
 
@@ -95,7 +96,10 @@ export default function CalendarioReservas() {
   const ocupados = useMemo(() => new Set(data?.ocupados ?? []), [data]);
   const especiales = useMemo(() => new Set(data?.especiales ?? []), [data]);
   const ajustes = useMemo(
-    () => new Map<string, AjusteDia>((data?.ajustes ?? []).map((a) => [a.fecha, { precio: a.precio, minimo: a.minimo }])),
+    () =>
+      new Map<string, AjusteDia>(
+        (data?.ajustes ?? []).map((a) => [a.fecha, { precio: a.precio, minimo: a.minimo, incluir: a.incluir ?? null }])
+      ),
     [data]
   );
   const primerDia = data?.primerDiaReservable ?? "9999-12-31";
@@ -194,10 +198,16 @@ export default function CalendarioReservas() {
     if (!inicio || completo || dia < inicio || cruzaReservado) {
       // Agosto: la estancia empieza el lunes de esa semana.
       const lunes = lunesDeAgosto(dia);
-      const entrada = lunes && !diasEntre(lunes, sumarDias(lunes, 6)).some((d) => ocupados.has(d)) ? lunes : dia;
+      let entrada = lunes && !diasEntre(lunes, sumarDias(lunes, 6)).some((d) => ocupados.has(d)) ? lunes : dia;
+      // Día que obliga a incluir otros anteriores (p. ej. el domingo de la MotoGP):
+      // la entrada se adelanta al primero de ellos, si están libres.
+      const obligatorios = ajustes.get(dia)?.incluir ?? [];
+      const primero = obligatorios.length ? [...obligatorios].sort()[0] : null;
+      if (primero && primero < entrada && !diasEntre(primero, dia).some((d) => ocupados.has(d))) entrada = primero;
       setInicio(entrada);
       setAncla(dia);
-      setFin(finPropuesto(entrada, especiales, ajustes, ocupados));
+      const finMin = finPropuesto(entrada, especiales, ajustes, ocupados);
+      setFin(finMin < dia ? dia : finMin);
       setCompleto(false);
       return;
     }

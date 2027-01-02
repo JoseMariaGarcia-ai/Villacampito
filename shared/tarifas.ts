@@ -151,7 +151,26 @@ export function temporadaDe(f: string): Temporada | null {
  *   semana, y hace reservable un día de precio especial.
  * - minimo: días mínimos de la estancia que incluya ese día (1 = se alquila solo).
  */
-export type AjusteDia = { precio: number | null; minimo: number | null };
+export type AjusteDia = {
+  precio: number | null;
+  minimo: number | null;
+  /** Días que tiene que incluir la estancia que incluya este día (p. ej. el viernes y el sábado de la MotoGP). */
+  incluir?: readonly string[] | null;
+};
+
+/** Días que obliga a incluir un día y que faltan en la estancia. */
+function faltanObligatorios(dias: readonly string[], ajustes: AjustesDias): string[] {
+  const en = new Set(dias);
+  const faltan = new Set<string>();
+  for (const d of dias) for (const o of ajustes.get(d)?.incluir ?? []) if (!en.has(o)) faltan.add(o);
+  return Array.from(faltan).sort();
+}
+
+/** «el viernes 7 y el sábado 8 de mayo» */
+export function listaDeDias(dias: readonly string[]): string {
+  const textos = dias.map((d) => "el " + fechaLarga(d).replace(/ de \d{4}$/, ""));
+  return textos.length <= 1 ? textos.join("") : `${textos.slice(0, -1).join(", ")} y ${textos[textos.length - 1]}`;
+}
 export type AjustesDias = ReadonlyMap<string, AjusteDia>;
 const SIN_AJUSTES: AjustesDias = new Map();
 
@@ -210,6 +229,10 @@ export function textoMinimo(f: string, especiales: ReadonlySet<string>, ajustes:
   const enAgosto = !especiales.has(f) && temporadaDe(f)?.precios.soloSemanas === true;
   // «Se alquila solo» en agosto solo vale con precio propio.
   if (enAgosto && (a?.minimo !== 1 || a?.precio == null)) return TEXTO_SEMANAS_AGOSTO;
+  if (a?.incluir?.length) {
+    const otros = a.incluir.filter((d) => d !== f);
+    if (otros.length) return `En esta fecha la reserva tiene que incluir ${listaDeDias(a.incluir)}.`;
+  }
   if (a?.minimo != null) return a.minimo > 1 ? `En esta fecha la reserva mínima es de ${a.minimo} días.` : null;
   const e = etiquetaDia(f, especiales, ajustes);
   if (e.tipo === "minimo2") return TEXTO_MINIMO_FINDE;
@@ -222,6 +245,12 @@ export function textoMinimo(f: string, especiales: ReadonlySet<string>, ajustes:
 export function minimoDelDia(f: string, especiales: ReadonlySet<string>, ajustes: AjustesDias = SIN_AJUSTES): number {
   const a = ajustes.get(f);
   if (!especiales.has(f) && temporadaDe(f)?.precios.soloSemanas && (a?.minimo !== 1 || a?.precio == null)) return 7;
+  // Días obligatorios posteriores: la estancia llega al menos hasta el último.
+  const posteriores = (a?.incluir ?? []).filter((d) => d > f).sort();
+  if (posteriores.length) {
+    const hasta = diasEntre(f, posteriores[posteriores.length - 1]).length;
+    return Math.max(hasta, a?.minimo ?? 1);
+  }
   if (a?.minimo != null) return a.minimo;
   const e = etiquetaDia(f, especiales, ajustes);
   if (e.tipo === "minimo2") return 2;
@@ -283,6 +312,15 @@ export function cotizar(primero: string, ultimo: string, ctx: ContextoCotizacion
         ...base,
       };
     }
+  }
+  // Días que la estancia tiene que incluir (p. ej. el viernes y el sábado de un evento).
+  const faltan = faltanObligatorios(dias, ajustes);
+  if (faltan.length) {
+    return {
+      tipo: "no_disponible",
+      motivo: `En esas fechas la reserva tiene que incluir ${listaDeDias(faltan)}.`,
+      ...base,
+    };
   }
   // Un día con precio puesto a mano se puede reservar aunque sea fecha especial.
   if (dias.some((d) => ctx.especiales.has(d) && precioAMano(d) == null)) {

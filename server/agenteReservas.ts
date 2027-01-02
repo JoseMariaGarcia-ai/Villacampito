@@ -9,7 +9,7 @@
 // correo, y el dueño su aviso.
 
 import type Anthropic from "@anthropic-ai/sdk";
-import {
+import { listaDeDias,
   cotizar,
   diasEntre,
   esFechaValida,
@@ -167,6 +167,12 @@ export function textoCotizacion(cot: Cotizacion, ctx: ContextoCotizacion): strin
 
 /** Cómo se describe un día en el calendario. */
 function reglaDia(f: string, ctx: ContextoCotizacion): string {
+  const base = reglaDiaBase(f, ctx);
+  const incluir = ctx.ajustes?.get(f)?.incluir;
+  return incluir?.some((d) => d !== f) ? `${base}; la reserva tiene que incluir ${listaDeDias(incluir)}` : base;
+}
+
+function reglaDiaBase(f: string, ctx: ContextoCotizacion): string {
   const e = etiquetaDia(f, ctx.especiales, ctx.ajustes);
   switch (e.tipo) {
     case "precio":

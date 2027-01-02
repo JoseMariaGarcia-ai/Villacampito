@@ -314,10 +314,17 @@ export const appRouter = router({
           fechas: z.array(fechaValida).min(1).max(400),
           precio: z.number().int().min(1).max(50_000).nullable().optional(),
           minimo: z.number().int().min(1).max(7).nullable().optional(),
+          incluir: z.array(fechaValida).max(14).nullable().optional(),
         })
       )
       .mutation(async ({ input }) => {
-        await guardarAjustes(input.fechas, input.precio, input.minimo);
+        // Los días obligatorios tienen que estar cerca (como mucho 6 días antes o después de cada día).
+        if (input.incluir?.length) {
+          const dist = (a: string, b: string) => Math.abs(Date.parse(`${a}T00:00:00Z`) - Date.parse(`${b}T00:00:00Z`)) / 86_400_000;
+          const lejos = input.incluir.find((o) => input.fechas.some((f) => dist(o, f) > 6));
+          if (lejos) throw new TRPCError({ code: "BAD_REQUEST", message: `El día ${lejos} está a más de 6 días de los seleccionados: revisa los días que tiene que incluir.` });
+        }
+        await guardarAjustes(input.fechas, input.precio, input.minimo, input.incluir);
         return { ok: true, total: input.fechas.length };
       }),
 

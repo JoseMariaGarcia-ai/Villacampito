@@ -106,21 +106,36 @@ export async function listarAjustes(desde?: string): Promise<AjusteGuardado[]> {
   const filas = await db.select().from(diaAjustes).orderBy(diaAjustes.fecha);
   return filas
     .filter((f) => !desde || f.fecha >= desde)
-    .map((f) => ({ fecha: f.fecha, precio: f.precio ?? null, minimo: f.minimo ?? null }));
+    .map((f) => ({ fecha: f.fecha, precio: f.precio ?? null, minimo: f.minimo ?? null, incluir: incluirDeTexto(f.incluir) }));
 }
 
-/** precio/minimo: undefined = no se toca en esos días; null = se quita. */
-export async function guardarAjustes(fechas: string[], precio: number | null | undefined, minimo: number | null | undefined) {
+function incluirDeTexto(t: string | null | undefined): string[] | null {
+  const lista = (t ?? "").split(",").map((x) => x.trim()).filter((x) => /^\d{4}-\d{2}-\d{2}$/.test(x));
+  return lista.length ? lista.sort() : null;
+}
+
+/** precio/minimo/incluir: undefined = no se toca en esos días; null = se quita. */
+export async function guardarAjustes(
+  fechas: string[],
+  precio: number | null | undefined,
+  minimo: number | null | undefined,
+  incluir?: string[] | null
+) {
   const db = await dbObligatoria();
   const actuales = new Map((await db.select().from(diaAjustes).where(inArray(diaAjustes.fecha, fechas))).map((a) => [a.fecha, a]));
   for (const fecha of fechas) {
     const a = actuales.get(fecha);
     const p = precio === undefined ? a?.precio ?? null : precio;
     const m = minimo === undefined ? a?.minimo ?? null : minimo;
-    if (p == null && m == null) {
+    const inc =
+      incluir === undefined ? a?.incluir ?? null : incluir && incluir.length ? Array.from(new Set(incluir)).sort().join(",") : null;
+    if (p == null && m == null && !inc) {
       await db.delete(diaAjustes).where(eq(diaAjustes.fecha, fecha));
     } else {
-      await db.insert(diaAjustes).values({ fecha, precio: p, minimo: m }).onDuplicateKeyUpdate({ set: { precio: p, minimo: m } });
+      await db
+        .insert(diaAjustes)
+        .values({ fecha, precio: p, minimo: m, incluir: inc })
+        .onDuplicateKeyUpdate({ set: { precio: p, minimo: m, incluir: inc } });
     }
   }
 }
@@ -132,7 +147,7 @@ export async function quitarAjustes(fechas: string[]) {
 }
 
 function mapaAjustes(lista: AjusteGuardado[]): Map<string, AjusteDia> {
-  return new Map(lista.map((a) => [a.fecha, { precio: a.precio, minimo: a.minimo }]));
+  return new Map(lista.map((a) => [a.fecha, { precio: a.precio, minimo: a.minimo, incluir: a.incluir ?? null }]));
 }
 
 /* ── Disponibilidad ── */

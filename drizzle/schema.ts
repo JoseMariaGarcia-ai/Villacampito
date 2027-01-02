@@ -268,6 +268,8 @@ export const diaAjustes = mysqlTable("diaAjustes", {
   precio: int("precio"),
   /** Días mínimos de la estancia que lo incluya (1 = se alquila solo; null = como la tabla). */
   minimo: int("minimo"),
+  /** Días que tiene que incluir la estancia que incluya este (AAAA-MM-DD separados por comas). */
+  incluir: varchar("incluir", { length: 200 }),
 });
 
 /* ── Sincronización con Booking (iCal) ── */

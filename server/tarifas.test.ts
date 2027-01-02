@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createHmac } from "node:crypto";
-import { cotizar, etiquetaDia, diaSemana, euros, tablaTarifas, textoMinimo } from "../shared/tarifas";
+import { cotizar, etiquetaDia, diaSemana, euros, minimoDelDia, tablaTarifas, textoMinimo } from "../shared/tarifas";
 import { firmaWebhookValida, sufijoQueCabe } from "./stripe";
 
 const ctx = (extra: Partial<Parameters<typeof cotizar>[2]> = {}) => ({
@@ -363,5 +363,42 @@ describe("sufijo del extracto de Stripe", () => {
     expect(("INFINITIVE* " + sufijoQueCabe("INFINITIVE")).length).toBeLessThanOrEqual(22);
     expect(sufijoQueCabe(null)).toBeNull();
     expect(sufijoQueCabe("ABCDEFGHIJKLMNOPQ")).toBeNull();
+  });
+});
+
+describe("días que la reserva tiene que incluir (MotoGP)", () => {
+  const esp = new Set(["2027-05-06", "2027-05-07", "2027-05-08", "2027-05-09"]);
+  const inc = ["2027-05-07", "2027-05-08"];
+  const aj = new Map([
+    ["2027-05-06", { precio: 750, minimo: null, incluir: inc }],
+    ["2027-05-07", { precio: 1250, minimo: null, incluir: inc }],
+    ["2027-05-08", { precio: 1250, minimo: null, incluir: inc }],
+    ["2027-05-09", { precio: 750, minimo: null, incluir: inc }],
+  ]);
+  const ctx = { ocupados: new Set<string>(), especiales: esp, primerDiaReservable: "2027-01-03", ajustes: aj };
+  const precio = (a: string, b: string) => {
+    const c = cotizar(a, b, ctx);
+    return c.tipo === "precio" ? c.importe : c.tipo;
+  };
+  it("cobra cada día a su precio cuando incluye viernes y sábado", () => {
+    expect(precio("2027-05-07", "2027-05-08")).toBe(2500);
+    expect(precio("2027-05-06", "2027-05-09")).toBe(4000);
+    expect(precio("2027-05-06", "2027-05-08")).toBe(3250);
+    expect(precio("2027-05-07", "2027-05-09")).toBe(3250);
+  });
+  it("no deja reservar sin el viernes y el sábado", () => {
+    expect(precio("2027-05-07", "2027-05-07")).toBe("no_disponible");
+    expect(precio("2027-05-06", "2027-05-07")).toBe("no_disponible");
+    expect(precio("2027-05-08", "2027-05-09")).toBe("no_disponible");
+    const c = cotizar("2027-05-09", "2027-05-10", ctx);
+    expect(c.tipo === "no_disponible" && c.motivo).toContain("viernes 7 de mayo y el sábado 8 de mayo");
+  });
+  it("el calendario propone la salida que incluye los dos días", () => {
+    expect(minimoDelDia("2027-05-06", esp, aj)).toBe(3);
+    expect(minimoDelDia("2027-05-07", esp, aj)).toBe(2);
+    expect(textoMinimo("2027-05-09", esp, aj)).toContain("tiene que incluir");
+  });
+  it("el lunes sigue a su precio normal", () => {
+    expect(precio("2027-05-06", "2027-05-10")).toBe(4000 + (precio("2027-05-10", "2027-05-10") as number));
   });
 });

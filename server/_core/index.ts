@@ -193,8 +193,14 @@ async function runMigrations() {
     await conn.execute(`CREATE TABLE IF NOT EXISTS \`diaAjustes\` (
       \`fecha\` VARCHAR(10) NOT NULL PRIMARY KEY,
       \`precio\` INT NULL,
-      \`minimo\` INT NULL
+      \`minimo\` INT NULL,
+      \`incluir\` VARCHAR(200) NULL
     )`);
+    try {
+      await conn.execute("ALTER TABLE `diaAjustes` ADD COLUMN `incluir` VARCHAR(200) NULL");
+    } catch (err: any) {
+      if (err?.code !== "ER_DUP_FIELDNAME") throw err;
+    }
     // Sincronización con Booking por iCal.
     await conn.execute(`CREATE TABLE IF NOT EXISTS \`calendarioExterno\` (
       \`fecha\` VARCHAR(10) NOT NULL,

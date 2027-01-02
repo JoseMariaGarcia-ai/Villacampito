@@ -10,6 +10,26 @@ import { ChevronLeft, ChevronRight, Loader2, Pencil } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import { diaSemana, etiquetaDia, fechaCorta, miles, type AjusteDia } from "@shared/tarifas";
 
+/** «7/5/2027, 8/5/2027» → ["2027-05-07", "2027-05-08"] (null si algún día no es válido). */
+function diasDeTexto(texto: string): string[] | null {
+  const trozos = texto.split(/[,;\s]+/).map((t) => t.trim()).filter(Boolean);
+  const out: string[] = [];
+  for (const t of trozos) {
+    const m = t.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/) || t.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return null;
+    const [a, b, c] = m.slice(1).map(Number);
+    const [anio, mes, dia] = t.includes("/") ? [c, b, a] : [a, b, c];
+    const d = new Date(Date.UTC(anio, mes - 1, dia));
+    if (d.getUTCMonth() !== mes - 1 || d.getUTCDate() !== dia) return null;
+    out.push(`${anio}-${String(mes).padStart(2, "0")}-${String(dia).padStart(2, "0")}`);
+  }
+  return Array.from(new Set(out)).sort();
+}
+
+function textoDeDias(dias: readonly string[] | null | undefined): string {
+  return (dias ?? []).map((d) => d.split("-").reverse().map((x, i) => (i < 2 ? String(Number(x)) : x)).join("/")).join(", ");
+}
+
 const MESES = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"];
 const CABECERA = ["LU", "MA", "MI", "JU", "VI", "SA", "DO"];
 
@@ -47,9 +67,14 @@ export default function PreciosPorDia({ password }: { password: string }) {
   // Con varios días, solo se cambia lo que se toca (lo demás se queda como esté en cada día).
   const [tocadoPrecio, setTocadoPrecio] = useState(false);
   const [tocadoMinimo, setTocadoMinimo] = useState(false);
+  const [incluir, setIncluir] = useState("");
+  const [tocadoIncluir, setTocadoIncluir] = useState(false);
 
   const ajustes = useMemo(
-    () => new Map<string, AjusteDia>((ajustesQ.data?.ajustes ?? []).map((a) => [a.fecha, { precio: a.precio, minimo: a.minimo }])),
+    () =>
+      new Map<string, AjusteDia>(
+        (ajustesQ.data?.ajustes ?? []).map((a) => [a.fecha, { precio: a.precio, minimo: a.minimo, incluir: a.incluir ?? null }])
+      ),
     [ajustesQ.data]
   );
   const especiales = useMemo(() => new Set((especialesQ.data?.fechas ?? []).map((f) => f.fecha)), [especialesQ.data]);
@@ -63,20 +88,24 @@ export default function PreciosPorDia({ password }: { password: string }) {
     setSeleccion(nueva);
     setTocadoPrecio(false);
     setTocadoMinimo(false);
+    setTocadoIncluir(false);
     // Con un solo día, se rellena con lo que ya tenga.
     if (nueva.length === 1) {
       const a = ajustes.get(nueva[0]);
       setPrecio(a?.precio != null ? String(a.precio) : "");
       setMinimo(a?.minimo != null ? String(a.minimo) : "");
+      setIncluir(textoDeDias(a?.incluir));
     } else {
       setPrecio("");
       setMinimo("");
+      setIncluir("");
     }
   };
 
   const precioNum = precio.trim() === "" ? null : Number(precio.replace(",", "."));
   const precioValido = precioNum == null || (Number.isInteger(precioNum) && precioNum >= 1 && precioNum <= 50000);
   const minimoNum = minimo === "" ? null : Number(minimo);
+  const incluirDias = incluir.trim() === "" ? [] : diasDeTexto(incluir);
 
   const anterior = () => (mes === 1 ? (setMes(12), setAnio(anio - 1)) : setMes(mes - 1));
   const siguiente = () => (mes === 12 ? (setMes(1), setAnio(anio + 1)) : setMes(mes + 1));
@@ -198,6 +227,19 @@ export default function PreciosPorDia({ password }: { password: string }) {
               </select>
             </label>
           </div>
+          <label className="flex flex-col gap-1 text-xs text-gray-500">
+            La reserva tiene que incluir estos días (opcional, separados por comas: 7/5/2027, 8/5/2027)
+            <input
+              value={incluir}
+              onChange={(e) => {
+                setIncluir(e.target.value);
+                setTocadoIncluir(true);
+              }}
+              placeholder="Sin obligación"
+              className="border border-gray-200 rounded-lg px-3 py-2 text-sm text-gray-800 bg-white"
+            />
+          </label>
+          {incluirDias == null && <p className="text-xs text-red-600">Escribe los días como 7/5/2027, separados por comas.</p>}
           {minimoNum === 1 && precioNum == null && (
             <p className="text-xs text-orange-700">
               Ojo: si en la tabla ese día no tiene precio suelto (fin de semana en temporada alta), pon un precio; si
@@ -214,9 +256,15 @@ export default function PreciosPorDia({ password }: { password: string }) {
                   // Con un día se guarda tal cual; con varios, solo lo que se ha tocado.
                   precio: seleccion.length === 1 || tocadoPrecio ? precioNum : undefined,
                   minimo: seleccion.length === 1 || tocadoMinimo ? minimoNum : undefined,
+                  incluir: seleccion.length === 1 || tocadoIncluir ? incluirDias ?? null : undefined,
                 })
               }
-              disabled={!precioValido || guardar.isPending || (seleccion.length > 1 && !tocadoPrecio && !tocadoMinimo)}
+              disabled={
+                !precioValido ||
+                incluirDias == null ||
+                guardar.isPending ||
+                (seleccion.length > 1 && !tocadoPrecio && !tocadoMinimo && !tocadoIncluir)
+              }
               className="px-4 py-2 rounded-lg text-sm text-white disabled:opacity-50"
               style={{ backgroundColor: "oklch(0.28 0.07 245)" }}
             >
