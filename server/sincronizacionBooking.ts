@@ -30,6 +30,13 @@ import { hoyEnMadrid } from "./whatsappUtil";
 import { avisarDueno } from "./avisosReserva";
 import { fechaLarga, sumarDias } from "../shared/tarifas";
 
+/**
+ * Versión de los identificadores del calendario exportado. Subirla hace que Booking y
+ * Vrbo vean todos los cierres como nuevos y los vuelvan a aplicar (02/01/2027: el 6-8
+ * de febrero se había abierto a mano en Booking y no se volvía a cerrar).
+ */
+const VERSION_UID = 2;
+
 /** Canales de calendario que sincroniza la web. */
 export type Canal = "booking" | "vrbo";
 export const CANALES: Canal[] = ["booking", "vrbo"];
@@ -738,12 +745,17 @@ export async function calendarioParaBooking(clave: string, agente = ""): Promise
       .where(gte(calendarioExterno.fecha, desde)),
   ]);
   const copiasDeBooking = new Set(copias.map((c) => c.fecha));
+  // El identificador lleva la primera y la última noche (y la versión): si un cierre
+  // cambia de fechas, o se abrió a mano en el canal y hay que volver a mandarlo, el
+  // canal lo ve como uno nuevo. Booking no vuelve a aplicar un identificador que ya
+  // conoce (p. ej. si alguien abrió esos días a mano allí).
+  const uid = (tipo: string, primero: string, ultimo: string) => `${tipo}-${primero}-${ultimo}-${VERSION_UID}@villacampito.com`;
   const bloques: Array<{ primero: string; ultimo: string; uid: string; resumen: string }> = [];
   const incluidas = new Set<string>();
   for (const r of pagadas) {
     const ultimo = sumarDias(r.salida, -1);
     if (ultimo < r.entrada) continue;
-    bloques.push({ primero: r.entrada, ultimo, uid: `reserva-${r.id}@villacampito.com`, resumen: "Reservado (web)" });
+    bloques.push({ primero: r.entrada, ultimo, uid: uid(`reserva-${r.id}`, r.entrada, ultimo), resumen: "Reservado (web)" });
     for (let f = r.entrada; f <= ultimo; f = sumarDias(f, 1)) incluidas.add(f);
   }
   // Días cerrados a mano en el panel, salvo los que eran copia de lo que ya tenía
@@ -751,7 +763,7 @@ export async function calendarioParaBooking(clave: string, agente = ""): Promise
   // a los demás canales ya les llegan como noches de Booking).
   const cerrados = manuales.map((r) => r.fecha).filter((f) => !incluidas.has(f) && !copiasDeBooking.has(f));
   for (const [primero, ultimo] of bloquesSeguidos(cerrados)) {
-    bloques.push({ primero, ultimo, uid: `cerrado-${primero}@villacampito.com`, resumen: "Cerrado (web)" });
+    bloques.push({ primero, ultimo, uid: uid("cerrado", primero, ultimo), resumen: "Cerrado (web)" });
   }
   cerrados.forEach((f) => incluidas.add(f));
   // Respaldo: las noches de los otros canales, solo de los que ya importan su PROPIA
@@ -777,7 +789,7 @@ export async function calendarioParaBooking(clave: string, agente = ""): Promise
   for (const origen of CANALES) {
     const suyas = respaldo.filter((n) => n.origen === origen).map((n) => n.fecha);
     for (const [primero, ultimo] of bloquesSeguidos(suyas)) {
-      bloques.push({ primero, ultimo, uid: `${origen}-${primero}@villacampito.com`, resumen: `Ocupado (${NOMBRE[origen]}, vía web)` });
+      bloques.push({ primero, ultimo, uid: uid(origen, primero, ultimo), resumen: `Ocupado (${NOMBRE[origen]}, vía web)` });
     }
   }
   bloques.sort((x, y) => (x.primero < y.primero ? -1 : x.primero > y.primero ? 1 : 0));
