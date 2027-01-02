@@ -346,7 +346,7 @@ export const appRouter = router({
           nombre: z.string().trim().min(1).max(200),
           telefono: z.string().trim().max(30).nullable().optional(),
           importe: z.number().min(0).max(1_000_000),
-          canal: z.enum(["booking", "airbnb", "vrbo", "directo", "otro"]),
+          canal: z.enum(["booking", "airbnb", "vrbo", "directo", "otro", "propio"]),
           bizum: z.number().min(0).max(1_000_000).nullable().optional(),
           efectivo: z.number().min(0).max(1_000_000).nullable().optional(),
           mesContable: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).nullable().optional(),

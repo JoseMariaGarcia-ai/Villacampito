@@ -13,9 +13,11 @@ import { inArray } from "drizzle-orm";
 import { diasEntre, esFechaValida, sumarDias } from "../shared/tarifas";
 import { hoyEnMadrid, normalizarTelefono } from "./whatsappUtil";
 
-export const CANALES = ["web", "booking", "airbnb", "vrbo", "directo", "otro"] as const;
+export const CANALES = ["web", "booking", "airbnb", "vrbo", "directo", "otro", "propio"] as const;
 export type Canal = (typeof CANALES)[number];
-export const CANALES_APUNTE = ["booking", "airbnb", "vrbo", "directo", "otro"] as const;
+export const CANALES_APUNTE = ["booking", "airbnb", "vrbo", "directo", "otro", "propio"] as const;
+/** «propio» = uso propio o días cerrados sin cobro: cubre las noches, pero no suma ni cuenta como reserva. */
+export const SIN_COBRO = "propio";
 
 export type LineaContabilidad = {
   /** «web-12» o «apunte-3». */
@@ -99,13 +101,15 @@ export type MesContabilidad = { mes: string; importe: number; reservas: number; 
 
 /** Importe por meses de un año, y total del año. */
 export async function resumenAnio(anio: number) {
-  const lineas = await lineasContabilidad(`${anio}-01-01`, `${anio}-12-31`);
+  let lineas = await lineasContabilidad(`${anio}-01-01`, `${anio}-12-31`);
   const meses: MesContabilidad[] = Array.from({ length: 12 }, (_, i) => ({
     mes: `${anio}-${String(i + 1).padStart(2, "0")}`,
     importe: 0,
     reservas: 0,
     porCanal: {},
   }));
+  const usoPropio = lineas.filter((l) => l.canal === SIN_COBRO).length;
+  lineas = lineas.filter((l) => l.canal !== SIN_COBRO);
   for (const l of lineas) {
     const m = meses[Number(l.mes.slice(5, 7)) - 1];
     if (!m) continue;
@@ -123,6 +127,7 @@ export async function resumenAnio(anio: number) {
     total: redondear(lineas.reduce((a, l) => a + l.importe, 0)),
     hastaHoy: redondear(hastaHoy),
     reservas: lineas.length,
+    usoPropio,
     porCanal,
   };
 }
@@ -150,6 +155,7 @@ export type DatosApunte = {
 
 /** En las directas con Bizum o efectivo, el importe es la suma de los dos. */
 export function importeDelApunte(d: DatosApunte): number {
+  if (d.canal === SIN_COBRO) return 0;
   if (d.canal === "directo" && (d.bizum != null || d.efectivo != null)) return (d.bizum ?? 0) + (d.efectivo ?? 0);
   return d.importe;
 }
@@ -161,7 +167,7 @@ function validar(d: DatosApunte): string | null {
   if (d.salida && (!esFechaValida(d.salida) || d.salida <= d.entrada)) return "La salida tiene que ser posterior a la entrada.";
   if (d.mesContable && !/^\d{4}-(0[1-9]|1[0-2])$/.test(d.mesContable)) return "El mes de la contabilidad no es válido.";
   const importe = importeDelApunte(d);
-  if (!(importe > 0) || importe > 1_000_000) return "El importe no es válido.";
+  if (d.canal !== SIN_COBRO && (!(importe > 0) || importe > 1_000_000)) return "El importe no es válido.";
   return null;
 }
 

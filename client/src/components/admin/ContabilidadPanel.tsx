@@ -20,6 +20,7 @@ export const NOMBRE_CANAL: Record<string, string> = {
   vrbo: "Vrbo",
   directo: "Directo",
   otro: "Otro",
+  propio: "Uso propio",
 };
 const COLOR_CANAL: Record<string, string> = {
   web: "bg-blue-100 text-blue-800",
@@ -28,6 +29,7 @@ const COLOR_CANAL: Record<string, string> = {
   vrbo: "bg-amber-100 text-amber-800",
   directo: "bg-green-100 text-green-800",
   otro: "bg-gray-100 text-gray-700",
+  propio: "bg-stone-100 text-stone-600",
 };
 
 export function euros(n: number): string {
@@ -66,7 +68,7 @@ type Formulario = {
   nombre: string;
   telefono: string;
   importe: string;
-  canal: "booking" | "airbnb" | "vrbo" | "directo" | "otro";
+  canal: "booking" | "airbnb" | "vrbo" | "directo" | "otro" | "propio";
   entrada: string;
   salida: string;
   notas: string;
@@ -328,12 +330,13 @@ export default function ContabilidadPanel({ password }: { password: string }) {
   const enviar = () => {
     if (!form) return;
     const directa = form.canal === "directo";
+    const propio = form.canal === "propio";
     const bizum = directa ? numero(form.bizum) : null;
     const efectivo = directa ? numero(form.efectivo) : null;
-    const importe = directa && (bizum != null || efectivo != null) ? (bizum ?? 0) + (efectivo ?? 0) : numero(form.importe) ?? NaN;
+    const importe = propio ? 0 : directa && (bizum != null || efectivo != null) ? (bizum ?? 0) + (efectivo ?? 0) : numero(form.importe) ?? NaN;
     setAvisoForm(null);
     if (!form.nombre.trim() || !form.entrada) return setAvisoForm("Falta el nombre o el día de entrada.");
-    if (Number.isNaN(bizum) || Number.isNaN(efectivo) || !(importe > 0)) return setAvisoForm("Revisa el importe.");
+    if (!propio && (Number.isNaN(bizum) || Number.isNaN(efectivo) || !(importe > 0))) return setAvisoForm("Revisa el importe.");
     guardar.mutate({
       mesContable: form.mesContable || null,
       bizum,
@@ -356,7 +359,7 @@ export default function ContabilidadPanel({ password }: { password: string }) {
     setPdfCargando(true);
     try {
       const r = await utils.reservas.contabilidadLineas.fetch({ password, desde: pdfDesde, hasta: pdfHasta });
-      await descargarPdf(r.lineas as Linea[], pdfDesde, pdfHasta);
+      await descargarPdf((r.lineas as Linea[]).filter((l) => l.canal !== "propio"), pdfDesde, pdfHasta);
     } catch (e) {
       setPdfError(e instanceof Error ? e.message : "No se ha podido crear el PDF.");
     } finally {
@@ -394,6 +397,7 @@ export default function ContabilidadPanel({ password }: { password: string }) {
               <div className="text-2xl font-bold">{euros(r.total)}</div>
               <div className="text-xs opacity-80">
                 {r.reservas} reservas
+                {r.usoPropio > 0 && ` · ${r.usoPropio} de uso propio`}
                 {r.anterior.total > 0 && ` · ${anio - 1}: ${euros(r.anterior.total)}`}
               </div>
             </div>
@@ -486,7 +490,7 @@ export default function ContabilidadPanel({ password }: { password: string }) {
                       <td className="py-2 pr-2">
                         <span className={`px-2 py-0.5 rounded-full text-xs ${COLOR_CANAL[l.canal] ?? ""}`}>{NOMBRE_CANAL[l.canal] ?? l.canal}</span>
                       </td>
-                      <td className="py-2 pr-2 text-right font-medium whitespace-nowrap">{euros(l.importe)}</td>
+                      <td className="py-2 pr-2 text-right font-medium whitespace-nowrap">{l.canal === "propio" ? "—" : euros(l.importe)}</td>
                       <td className="py-2 whitespace-nowrap text-right">
                         {l.apunteId != null && (
                           <>
@@ -564,7 +568,9 @@ export default function ContabilidadPanel({ password }: { password: string }) {
               Teléfono
               <input className={campo} value={form.telefono} onChange={(e) => setForm({ ...form, telefono: e.target.value })} inputMode="tel" />
             </label>
-            {form.canal === "directo" ? (
+            {form.canal === "propio" ? (
+              <p className="text-sm text-gray-600 sm:col-span-2">Uso propio o días cerrados: sin importe. Las noches dejan de salir como «sin datos» y no cuentan en el total.</p>
+            ) : form.canal === "directo" ? (
               <div className="grid grid-cols-2 gap-2 sm:col-span-2">
                 <label className="text-xs">
                   Bizum al reservar (€)
@@ -600,6 +606,7 @@ export default function ContabilidadPanel({ password }: { password: string }) {
                 <option value="vrbo">Vrbo</option>
                 <option value="directo">Directo (Bizum, efectivo, transferencia…)</option>
                 <option value="otro">Otro</option>
+                <option value="propio">Uso propio / cerrado (sin cobro)</option>
               </select>
             </label>
             <label className="text-xs">
