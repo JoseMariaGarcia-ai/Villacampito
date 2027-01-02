@@ -13,8 +13,8 @@
 import { randomBytes } from "crypto";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { getDb, createClientIfNotExists } from "./db";
-import { reservas, reservaDias, fechasEspeciales, diaAjustes, occupiedDates, calendarioExterno, type Reserva } from "../drizzle/schema";
-import { cotizar, diasEntre, sumarDias, fechaCorta, esFechaValida, FECHAS_ESPECIALES_INICIALES, type AjusteDia, type Cotizacion, type ContextoCotizacion } from "../shared/tarifas";
+import { reservas, reservaDias, fechasEspeciales, diaAjustes, occupiedDates, calendarioExterno, puentes as tablaPuentes, type Reserva } from "../drizzle/schema";
+import { cotizar, temporadaDe, diasEntre, sumarDias, fechaCorta, esFechaValida, FECHAS_ESPECIALES_INICIALES, type AjusteDia, type Cotizacion, type ContextoCotizacion, type Puente } from "../shared/tarifas";
 import { hoyEnMadrid, normalizarTelefono } from "./whatsappUtil";
 import { stripeConfigurado, crearSesionCheckout, leerSesionCheckout, caducarSesionCheckout, type SesionCheckout } from "./stripe";
 import { avisarReservaPagada, enviarCorreoAviso, lineasAviso, confirmarAlCliente, localizador, avisarClienteConflicto } from "./avisosReserva";
@@ -150,6 +150,75 @@ function mapaAjustes(lista: AjusteGuardado[]): Map<string, AjusteDia> {
   return new Map(lista.map((a) => [a.fecha, { precio: a.precio, minimo: a.minimo, incluir: a.incluir ?? null }]));
 }
 
+/* ── Puentes y eventos con precio según las noches ── */
+
+function preciosDeTexto(t: string): Record<string, number> {
+  try {
+    const o = JSON.parse(t);
+    const out: Record<string, number> = {};
+    for (const k of Object.keys(o ?? {})) {
+      const n = Number(k);
+      const v = Number(o[k]);
+      if (Number.isInteger(n) && n >= 1 && n <= 14 && Number.isFinite(v) && v > 0) out[String(n)] = Math.round(v);
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export async function listarPuentes(desde?: string): Promise<Puente[]> {
+  const db = await getDb();
+  if (!db) return [];
+  // Solo «la tabla aún no existe» vale como «no hay puentes»: cualquier otro fallo se
+  // propaga (si no, se cobraría un puente a precio de tabla).
+  const filas = await db
+    .select()
+    .from(tablaPuentes)
+    .orderBy(tablaPuentes.desde)
+    .catch((e: unknown) => {
+      const code = (e as { code?: string; cause?: { code?: string } })?.code ?? (e as { cause?: { code?: string } })?.cause?.code;
+      if (code === "ER_NO_SUCH_TABLE") return [];
+      throw e;
+    });
+  return filas
+    .filter((p) => (!desde || p.hasta >= desde) && esFechaValida(p.desde) && esFechaValida(p.hasta))
+    .map((p) => ({ id: p.id, nombre: p.nombre, desde: p.desde, hasta: p.hasta, minimo: p.minimo, precios: preciosDeTexto(p.precios) }));
+}
+
+/** Crea o cambia un puente. Devuelve el motivo si no es válido. */
+export async function guardarPuente(p: Puente): Promise<string | null> {
+  if (!esFechaValida(p.desde) || !esFechaValida(p.hasta) || p.hasta < p.desde) return "Las fechas no son válidas.";
+  const noches = diasEntre(p.desde, p.hasta).length;
+  if (noches > 14) return "Un puente puede tener como mucho 14 noches.";
+  if (!Number.isInteger(p.minimo) || p.minimo < 1 || p.minimo > noches) return "El mínimo de noches no cabe en el puente.";
+  const crudo = Object.keys(p.precios);
+  const precios = preciosDeTexto(JSON.stringify(p.precios));
+  if (!Object.keys(precios).length) return "Pon al menos un precio.";
+  if (Object.keys(precios).length !== crudo.length) return "Los precios tienen que ser para 1 a 14 noches.";
+  if (Object.keys(precios).some((k) => Number(k) > noches)) return "Hay un precio para más noches de las que tiene el puente.";
+  if (Object.keys(precios).some((k) => Number(k) < p.minimo)) return "Hay un precio para menos noches que el mínimo.";
+  if (!precios[String(p.minimo)]) return `Falta el precio de ${p.minimo} noches (el mínimo).`;
+  if (diasEntre(p.desde, p.hasta).some((d) => temporadaDe(d)?.precios.soloSemanas))
+    return "Un puente no puede caer en agosto (allí solo se alquila por semanas): pon precio a mano a esos días.";
+  const db = await dbObligatoria();
+  const otros = await db.select().from(tablaPuentes);
+  const choca = otros.find((o) => o.id !== p.id && o.desde <= p.hasta && o.hasta >= p.desde);
+  if (choca) return `Se solapa con «${choca.nombre}» (${choca.desde} a ${choca.hasta}).`;
+  const valores = { nombre: p.nombre.trim().slice(0, 100) || "Puente", desde: p.desde, hasta: p.hasta, minimo: p.minimo, precios: JSON.stringify(precios) };
+  if (p.id) {
+    if (!otros.some((o) => o.id === p.id)) return "Ese puente ya no existe.";
+    await db.update(tablaPuentes).set(valores).where(eq(tablaPuentes.id, p.id));
+  }
+  else await db.insert(tablaPuentes).values(valores);
+  return null;
+}
+
+export async function borrarPuente(id: number) {
+  const db = await dbObligatoria();
+  await db.delete(tablaPuentes).where(eq(tablaPuentes.id, id));
+}
+
 /* ── Disponibilidad ── */
 
 /**
@@ -208,11 +277,17 @@ export async function diasOcupadosFijos(): Promise<string[]> {
 
 export async function disponibilidad() {
   const desde = hoyEnMadrid().iso;
-  const [ocupados, especiales, ajustes] = await Promise.all([diasNoDisponibles(), listarFechasEspeciales(), listarAjustes(desde)]);
+  const [ocupados, especiales, ajustes, puentes] = await Promise.all([
+    diasNoDisponibles(),
+    listarFechasEspeciales(),
+    listarAjustes(desde),
+    listarPuentes(desde),
+  ]);
   return {
     ocupados: Array.from(ocupados).filter((f) => f >= desde).sort(),
     especiales: especiales.map((e) => e.fecha).filter((f) => f >= desde),
     ajustes,
+    puentes,
     primerDiaReservable: primerDiaReservable(),
     pagoOnline: stripeConfigurado(),
   };
@@ -220,11 +295,17 @@ export async function disponibilidad() {
 
 /** Días ocupados, fechas especiales y ajustes del panel, para cotizar o pintar el calendario. */
 export async function contextoCalendario(telefonoPropio?: string | null): Promise<ContextoCotizacion & { ajustes: Map<string, AjusteDia> }> {
-  const [ocupados, especiales, ajustes] = await Promise.all([diasNoDisponibles(telefonoPropio), listarFechasEspeciales(), listarAjustes()]);
+  const [ocupados, especiales, ajustes, puentes] = await Promise.all([
+    diasNoDisponibles(telefonoPropio),
+    listarFechasEspeciales(),
+    listarAjustes(),
+    listarPuentes(),
+  ]);
   return {
     ocupados,
     especiales: new Set(especiales.map((e) => e.fecha)),
     ajustes: mapaAjustes(ajustes),
+    puentes,
     primerDiaReservable: primerDiaReservable(),
   };
 }

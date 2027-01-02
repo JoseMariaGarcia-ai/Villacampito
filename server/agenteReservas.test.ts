@@ -40,7 +40,7 @@ describe("FlavIA: consultar_fechas da lo mismo que la web", () => {
   it("un día entre semana en temporada baja", () => {
     const t = consultarFechas({ dia_entrada: "2026-02-03", dia_salida: "2026-02-04" }, ctx());
     expect(t).toContain("SE PUEDE RESERVAR");
-    expect(t).toContain("250 €");
+    expect(t).toContain("260 €");
     expect(t).toContain("a las 14:00");
     expect(t).toContain("a las 10:00");
   });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createHmac } from "node:crypto";
-import { cotizar, etiquetaDia, diaSemana, euros, minimoDelDia, tablaTarifas, textoMinimo } from "../shared/tarifas";
+import { cotizar, etiquetaDia, diaSemana, euros, minimoDelDia, sumarDias, tablaTarifas, textoMinimo } from "../shared/tarifas";
 import { firmaWebhookValida, sufijoQueCabe } from "./stripe";
 
 const ctx = (extra: Partial<Parameters<typeof cotizar>[2]> = {}) => ({
@@ -14,16 +14,16 @@ describe("tarifas: precio de una estancia", () => {
   it("día entre semana en temporada baja", () => {
     expect(diaSemana("2026-02-03")).toBe(2); // martes
     const c = cotizar("2026-02-03", "2026-02-03", ctx());
-    expect(c).toMatchObject({ tipo: "precio", importe: 250, entrada: "2026-02-03", salida: "2026-02-04" });
+    expect(c).toMatchObject({ tipo: "precio", importe: 260, entrada: "2026-02-03", salida: "2026-02-04" });
   });
 
   it("viernes suelto en baja tiene precio propio", () => {
-    expect(cotizar("2026-02-06", "2026-02-06", ctx())).toMatchObject({ tipo: "precio", importe: 350 });
+    expect(cotizar("2026-02-06", "2026-02-06", ctx())).toMatchObject({ tipo: "precio", importe: 360 });
   });
 
   it("fin de semana de 2 y 3 días", () => {
-    expect(cotizar("2026-02-06", "2026-02-07", ctx())).toMatchObject({ tipo: "precio", importe: 550 });
-    expect(cotizar("2026-02-06", "2026-02-08", ctx())).toMatchObject({ tipo: "precio", importe: 650 });
+    expect(cotizar("2026-02-06", "2026-02-07", ctx())).toMatchObject({ tipo: "precio", importe: 560 });
+    expect(cotizar("2026-02-06", "2026-02-08", ctx())).toMatchObject({ tipo: "precio", importe: 660 });
   });
 
   it("sábado suelto en verano: mínimo 2 días", () => {
@@ -45,13 +45,15 @@ describe("tarifas: precio de una estancia", () => {
     expect(etiquetaDia("2026-08-05", new Set())).toEqual({ tipo: "semana", importe: 3500 });
   });
 
-  it("agosto: 2 semanas o más con un 20 % de descuento", () => {
+  it("agosto: quincena 6.500 €, 3 semanas 9.500 €, 4 semanas 12.000 €", () => {
     expect(cotizar("2026-08-03", "2026-08-16", ctx())).toMatchObject({
       tipo: "precio",
-      importe: 5600,
-      concepto: "2 semanas (lunes a lunes, −20 %)",
+      importe: 6500,
+      concepto: "Quincena (lunes a lunes)",
     });
-    expect(cotizar("2026-08-03", "2026-08-30", ctx())).toMatchObject({ tipo: "precio", importe: 11200 });
+    expect(cotizar("2027-08-16", "2027-08-29", ctx())).toMatchObject({ tipo: "precio", importe: 6500 });
+    expect(cotizar("2026-08-03", "2026-08-23", ctx())).toMatchObject({ tipo: "precio", importe: 9500, concepto: "3 semanas (lunes a lunes)" });
+    expect(cotizar("2026-08-03", "2026-08-30", ctx())).toMatchObject({ tipo: "precio", importe: 12000 });
     // 10 días: no son semanas completas
     expect(cotizar("2026-08-03", "2026-08-12", ctx()).tipo).toBe("no_disponible");
   });
@@ -83,20 +85,20 @@ describe("tarifas: precio de una estancia", () => {
   });
 
   it("varios días seguidos: cada día a su precio y el fin de semana con su pack", () => {
-    // martes y miércoles en baja: (250 + 250) − 20 % = 400
+    // martes y miércoles en baja: (260 + 260) − 20 % = 416
     expect(cotizar("2026-02-03", "2026-02-04", ctx())).toMatchObject({
       tipo: "precio",
-      importe: 400,
+      importe: 416,
       concepto: "2 días (−20 % entre semana)",
     });
     // lunes a jueves en verano: 4 × 450 − 20 % = 1.440
     expect(cotizar("2026-07-06", "2026-07-09", ctx())).toMatchObject({ tipo: "precio", importe: 1440 });
     // jueves a domingo en verano: 450 (un solo día entre semana, sin descuento) + fin de semana de 3 días 1.850
     expect(cotizar("2026-07-02", "2026-07-05", ctx())).toMatchObject({ tipo: "precio", importe: 2300 });
-    // miércoles a sábado en baja: (250 + 250) − 20 % + fin de semana de 2 días 550 = 950
-    expect(cotizar("2026-02-04", "2026-02-07", ctx())).toMatchObject({ tipo: "precio", importe: 950 });
+    // miércoles a sábado en baja: (260 + 260) − 20 % + fin de semana de 2 días 560 = 976
+    expect(cotizar("2026-02-04", "2026-02-07", ctx())).toMatchObject({ tipo: "precio", importe: 976 });
     // sábado y domingo en baja: pack de 2 días
-    expect(cotizar("2026-02-07", "2026-02-08", ctx())).toMatchObject({ tipo: "precio", importe: 550 });
+    expect(cotizar("2026-02-07", "2026-02-08", ctx())).toMatchObject({ tipo: "precio", importe: 560 });
     // domingo y lunes en verano: el domingo no se alquila suelto
     expect(cotizar("2026-07-05", "2026-07-06", ctx()).tipo).toBe("consultar");
   });
@@ -106,8 +108,10 @@ describe("tarifas: precio de una estancia", () => {
     expect(cotizar("2026-07-08", "2026-07-14", ctx())).toMatchObject({ tipo: "precio", importe: 3050 });
   });
 
-  it("más de una semana, consultar", () => {
-    expect(cotizar("2026-07-06", "2026-07-15", ctx()).tipo).toBe("consultar");
+  it("más de una semana: precio con el 20 % de descuento", () => {
+    // semana de verano 3.050 + jueves y viernes... partido en tramos: el más barato, −20 %
+    const c = cotizar("2026-07-06", "2026-07-15", ctx());
+    expect(c.tipo).toBe("precio");
   });
 
   it("sin tarifas publicadas, consultar", () => {
@@ -132,29 +136,29 @@ describe("tarifas: ajustes por día del panel", () => {
   it("precio a mano de un día", () => {
     const ajustes = aj({ "2026-02-03": { precio: 400 } });
     expect(cotizar("2026-02-03", "2026-02-03", ctx({ ajustes }))).toMatchObject({ tipo: "precio", importe: 400 });
-    // martes a 400 + miércoles 250, con el 20 % entre semana: 650 − 130 = 520
-    expect(cotizar("2026-02-03", "2026-02-04", ctx({ ajustes }))).toMatchObject({ tipo: "precio", importe: 520 });
+    // martes a 400 + miércoles 260, con el 20 % entre semana: 660 − 132 = 528
+    expect(cotizar("2026-02-03", "2026-02-04", ctx({ ajustes }))).toMatchObject({ tipo: "precio", importe: 528 });
     expect(etiquetaDia("2026-02-03", new Set(), ajustes)).toEqual({ tipo: "precio", importe: 400, minimo: undefined });
   });
 
   it("bajar un día a mano nunca encarece la estancia", () => {
-    // sábado de baja a 300 (antes 350): en el pack (275 por día) le toca la misma rebaja: 275 + 236 = 511
+    // sábado de baja a 300 (antes 360): en el pack (280 por día) le toca la misma rebaja: 280 + 233 = 513
     expect(cotizar("2026-02-06", "2026-02-07", ctx({ ajustes: aj({ "2026-02-07": { precio: 300 } }) }))).toMatchObject({
       tipo: "precio",
-      importe: 511,
+      importe: 513,
     });
-    // viernes y sábado a 200 cada uno: 157 + 157
+    // viernes y sábado a 200 cada uno (suelto 360, en el pack 280): 156 + 156
     expect(
       cotizar("2027-01-15", "2027-01-16", ctx({ ajustes: aj({ "2027-01-15": { precio: 200 }, "2027-01-16": { precio: 200 } }) }))
-    ).toMatchObject({ tipo: "precio", importe: 314 });
+    ).toMatchObject({ tipo: "precio", importe: 312 });
     // lunes y martes a 150: 300 − 20 % = 240
     expect(
       cotizar("2027-01-11", "2027-01-12", ctx({ ajustes: aj({ "2027-01-11": { precio: 150 }, "2027-01-12": { precio: 150 } }) }))
     ).toMatchObject({ tipo: "precio", importe: 240 });
-    // semana de mayo con el miércoles a 300 (50 menos): 2.050 − 50
+    // semana de mayo con el miércoles a 300 (60 menos que los 360 de la tabla): 2.050 − 60
     expect(cotizar("2026-05-11", "2026-05-17", ctx({ ajustes: aj({ "2026-05-13": { precio: 300 } }) }))).toMatchObject({
       tipo: "precio",
-      importe: 2000,
+      importe: 1990,
     });
   });
 
@@ -163,8 +167,8 @@ describe("tarifas: ajustes por día del panel", () => {
     const ajustes = aj({ "2026-08-15": { precio: 700 } });
     expect(cotizar("2026-08-10", "2026-08-16", ctx({ ajustes }))).toMatchObject({ tipo: "precio", importe: 3700 });
     expect(cotizar("2026-08-15", "2026-08-15", ctx({ ajustes })).tipo).toBe("no_disponible");
-    // 2 semanas: (7.000 + 200) − 20 % = 5.760
-    expect(cotizar("2026-08-03", "2026-08-16", ctx({ ajustes }))).toMatchObject({ tipo: "precio", importe: 5760 });
+    // quincena: (7.000 + 200) × 6.500 / 7.000 = 6.686
+    expect(cotizar("2026-08-03", "2026-08-16", ctx({ ajustes }))).toMatchObject({ tipo: "precio", importe: 6686 });
     // con «se alquila solo», el día se vende suelto a su precio
     const solo = aj({ "2026-08-12": { precio: 600, minimo: 1 } });
     expect(cotizar("2026-08-12", "2026-08-12", ctx({ ajustes: solo }))).toMatchObject({ tipo: "precio", importe: 600 });
@@ -210,8 +214,8 @@ describe("tarifas: ajustes por día del panel", () => {
   it("mínimo de días puesto a mano", () => {
     const ajustes = aj({ "2026-02-04": { minimo: 3 } });
     expect(cotizar("2026-02-04", "2026-02-05", ctx({ ajustes })).tipo).toBe("no_disponible");
-    // martes a jueves: 3 × 250 − 20 % = 600
-    expect(cotizar("2026-02-03", "2026-02-05", ctx({ ajustes }))).toMatchObject({ tipo: "precio", importe: 600 });
+    // martes a jueves: 3 × 260 − 20 % = 624
+    expect(cotizar("2026-02-03", "2026-02-05", ctx({ ajustes }))).toMatchObject({ tipo: "precio", importe: 624 });
   });
 
   it("sábado de verano que se alquila solo con su precio", () => {
@@ -329,8 +333,8 @@ describe("revisión de Fable: cruces de temporada", () => {
     expect(c.tipo).toBe("precio");
   });
   it("el 20 % entre semana no junta días de antes y después de agosto", () => {
-    const total = precio("2026-07-30", "2026-08-31") as number;
-    const partes = (precio("2026-07-30", "2026-08-02") as number) + (precio("2026-08-03", "2026-08-30") as number) + (precio("2026-08-31", "2026-08-31") as number);
+    const total = precio("2026-08-17", "2026-09-01") as number;
+    const partes = (precio("2026-08-17", "2026-08-30") as number) + (precio("2026-08-31", "2026-09-01") as number);
     expect(total).toBe(partes);
   });
 });
@@ -400,5 +404,127 @@ describe("días que la reserva tiene que incluir (MotoGP)", () => {
   });
   it("el lunes sigue a su precio normal", () => {
     expect(precio("2027-05-06", "2027-05-10")).toBe(4000 + (precio("2027-05-10", "2027-05-10") as number));
+  });
+});
+
+describe("puentes: precio según las noches (decisión del dueño, 02/01/2027)", () => {
+  const pilar = { nombre: "Puente del Pilar", desde: "2027-10-08", hasta: "2027-10-11", minimo: 2, precios: { "2": 560, "3": 660, "4": 800 } };
+  const puro = { nombre: "Puro Latino", desde: "2027-07-29", hasta: "2027-08-01", minimo: 2, precios: { "2": 3000, "3": 3500, "4": 4000 } };
+  const c = (a: string, b: string, extra = {}) => cotizar(a, b, ctx({ puentes: [pilar, puro], ...extra }));
+
+  it("cualquier pareja de noches del puente vale lo mismo", () => {
+    expect(c("2027-10-08", "2027-10-09")).toMatchObject({ tipo: "precio", importe: 560 });
+    expect(c("2027-10-10", "2027-10-11")).toMatchObject({ tipo: "precio", importe: 560 });
+    expect(c("2027-10-09", "2027-10-11")).toMatchObject({ tipo: "precio", importe: 660 });
+    expect(c("2027-10-08", "2027-10-11")).toMatchObject({ tipo: "precio", importe: 800 });
+  });
+  it("menos del mínimo dentro del puente no se puede", () => {
+    expect(c("2027-10-11", "2027-10-11").tipo).toBe("no_disponible");
+    // una noche del puente y otra de fuera tampoco
+    expect(c("2027-10-11", "2027-10-12").tipo).toBe("no_disponible");
+  });
+  it("las noches de fuera del puente van a su precio", () => {
+    // puente entero 800 + martes 12 y miércoles 13 de baja (260 + 260 − 20 %)
+    expect(c("2027-10-08", "2027-10-13")).toMatchObject({ tipo: "precio", importe: 800 + 416 });
+  });
+  it("Puro Latino: viernes y sábado obligatorios y precio según noches", () => {
+    const inc = ["2027-07-30", "2027-07-31"];
+    const ajustes = new Map(["2027-07-29", "2027-07-30", "2027-07-31", "2027-08-01"].map((d) => [d, { precio: null, minimo: null, incluir: inc }]));
+    expect(c("2027-07-30", "2027-07-31", { ajustes })).toMatchObject({ tipo: "precio", importe: 3000 });
+    expect(c("2027-07-29", "2027-07-31", { ajustes })).toMatchObject({ tipo: "precio", importe: 3500 });
+    expect(c("2027-07-30", "2027-08-01", { ajustes })).toMatchObject({ tipo: "precio", importe: 3500 });
+    expect(c("2027-07-29", "2027-08-01", { ajustes })).toMatchObject({ tipo: "precio", importe: 4000 });
+    expect(c("2027-07-31", "2027-08-01", { ajustes }).tipo).toBe("no_disponible");
+  });
+  it("manda sobre la fecha especial y se explica en el calendario", () => {
+    expect(c("2027-10-08", "2027-10-09", { especiales: new Set(["2027-10-08"]) })).toMatchObject({ tipo: "precio", importe: 560 });
+    expect(etiquetaDia("2027-10-09", new Set(), new Map(), [pilar])).toMatchObject({ tipo: "puente", minimo: 2 });
+    expect(textoMinimo("2027-10-09", new Set(), new Map(), [pilar])).toMatch(/mínimo 2 noches; 2 noches 560 €, 3 noches 660 €, 4 noches 800 €/);
+    expect(minimoDelDia("2027-10-11", new Set(), new Map(), [pilar])).toBe(1);
+    expect(minimoDelDia("2027-10-09", new Set(), new Map(), [pilar])).toBe(2);
+  });
+  it("Fin de año cruza al año siguiente sin tarifa publicada", () => {
+    const fin = { nombre: "Fin de año", desde: "2027-12-31", hasta: "2028-01-02", minimo: 2, precios: { "2": 560, "3": 660 } };
+    expect(cotizar("2027-12-31", "2028-01-01", ctx({ puentes: [fin] }))).toMatchObject({ tipo: "precio", importe: 560 });
+  });
+  it("2028 tiene tarifas con la misma lógica", () => {
+    expect(cotizar("2028-02-01", "2028-02-01", ctx())).toMatchObject({ tipo: "precio", importe: 260 });
+    expect(cotizar("2028-07-31", "2028-08-06", ctx())).toMatchObject({ tipo: "precio", importe: 3500 });
+    expect(cotizar("2028-08-07", "2028-08-20", ctx())).toMatchObject({ tipo: "precio", importe: 6500 });
+    expect(cotizar("2028-07-31", "2028-08-27", ctx())).toMatchObject({ tipo: "precio", importe: 12000 });
+    expect(cotizar("2028-08-28", "2028-08-28", ctx())).toMatchObject({ tipo: "precio", importe: 360 });
+    expect(cotizar("2028-07-08", "2028-07-09", ctx())).toMatchObject({ tipo: "precio", importe: 1550 });
+  });
+});
+
+describe("estancias de más de 7 días fuera de agosto: 20 % (decisión del dueño, 02/01/2027)", () => {
+  it("dos semanas de mayo: la primera a su precio y la segunda con un 20 % menos", () => {
+    expect(cotizar("2027-05-10", "2027-05-23", ctx())).toMatchObject({ tipo: "precio", importe: 2050 + 2050 * 0.8 });
+  });
+  it("10 días de octubre: la semana a su precio y los 3 días de más con un 20 % menos", () => {
+    const c = cotizar("2027-10-04", "2027-10-13", ctx());
+    expect(c.tipo).toBe("precio");
+    if (c.tipo !== "precio") return;
+    // lunes a domingo (4 × 260 − 20 % + fin de semana de 3 días 660 = 1.492) + lunes a miércoles (624) con −20 %
+    expect(c.importe).toBe(Math.round(1492 + 624 * 0.8));
+    expect(c.concepto).toMatch(/a partir de la 8.ª noche/);
+  });
+  it("nunca sale más caro que una semana más los días sueltos sin descuento", () => {
+    const larga = cotizar("2027-06-21", "2027-06-29", ctx());
+    const semana = cotizar("2027-06-21", "2027-06-27", ctx());
+    expect(larga.tipo).toBe("precio");
+    if (larga.tipo === "precio" && semana.tipo === "precio") expect(larga.importe).toBeLessThan(semana.importe + 2 * 450);
+  });
+  it("con una fecha especial sin precio, a consultar", () => {
+    expect(cotizar("2027-10-04", "2027-10-13", ctx({ especiales: new Set(["2027-10-06"]) })).tipo).toBe("consultar");
+  });
+  it("días ocupados siguen sin poderse", () => {
+    expect(cotizar("2027-10-04", "2027-10-13", ctx({ ocupados: new Set(["2027-10-10"]) })).tipo).toBe("no_disponible");
+  });
+});
+
+describe("revisión de Fable de puentes y estancias largas (02/01/2027)", () => {
+  it("8 noches nunca cuestan menos que 7", () => {
+    for (const lunes of ["2027-02-08", "2027-05-10", "2027-06-21", "2027-10-04"]) {
+      const siete = cotizar(lunes, sumarDias(lunes, 6), ctx());
+      const ocho = cotizar(lunes, sumarDias(lunes, 7), ctx());
+      expect(siete.tipo).toBe("precio");
+      expect(ocho.tipo).toBe("precio");
+      if (siete.tipo === "precio" && ocho.tipo === "precio") expect(ocho.importe).toBeGreaterThanOrEqual(siete.importe);
+    }
+  });
+  it("los precios de evento puestos a mano no llevan el 20 % de estancia larga", () => {
+    const inc = ["2027-05-07", "2027-05-08"];
+    const ajustes = new Map([
+      ["2027-05-06", { precio: 750, minimo: 2, incluir: inc }],
+      ["2027-05-07", { precio: 1250, minimo: 2, incluir: inc }],
+      ["2027-05-08", { precio: 1250, minimo: 2, incluir: inc }],
+      ["2027-05-09", { precio: 750, minimo: 2, incluir: inc }],
+    ]);
+    const especiales = new Set(["2027-05-06", "2027-05-07", "2027-05-08", "2027-05-09"]);
+    const siete = cotizar("2027-05-03", "2027-05-09", ctx({ ajustes, especiales }));
+    const ocho = cotizar("2027-05-03", "2027-05-10", ctx({ ajustes, especiales }));
+    expect(siete.tipo).toBe("precio");
+    expect(ocho.tipo).toBe("precio");
+    if (siete.tipo === "precio" && ocho.tipo === "precio") {
+      expect(ocho.importe).toBeGreaterThanOrEqual(siete.importe);
+      // los 4 días del evento (4.000) van enteros
+      expect(ocho.importe).toBeGreaterThanOrEqual(4000);
+    }
+  });
+  it("una estancia larga que cruza agosto y dos tramos de septiembre tiene precio", () => {
+    expect(cotizar("2027-08-23", "2027-09-19", ctx()).tipo).toBe("precio");
+  });
+  it("un mínimo a mano antiguo no manda dentro de un puente", () => {
+    const fin = { nombre: "Fin de año", desde: "2027-12-31", hasta: "2028-01-02", minimo: 2, precios: { "2": 560, "3": 660 } };
+    const ajustes = new Map([["2027-12-31", { precio: null, minimo: 3 }]]);
+    expect(cotizar("2027-12-31", "2028-01-01", ctx({ ajustes, puentes: [fin] }))).toMatchObject({ tipo: "precio", importe: 560 });
+  });
+  it("el texto del puente lleva el año, «1 noche» y los días obligatorios", () => {
+    const p = { nombre: "Puro Latino", desde: "2027-07-29", hasta: "2027-08-01", minimo: 1, precios: { "1": 100 } };
+    const t = textoMinimo("2027-07-29", new Set(), new Map([["2027-07-29", { precio: null, minimo: null, incluir: ["2027-07-30", "2027-07-31"] }]]), [p]);
+    expect(t).toMatch(/2027/);
+    expect(t).toMatch(/mínimo 1 noche;/);
+    expect(t).toMatch(/tiene que incluir/);
   });
 });

@@ -59,6 +59,8 @@
     "express": "^4.21.2",
     "framer-motion": "^12.23.22",
     "input-otp": "^1.4.2",
+    "jspdf": "^2.5.2",
+    "jspdf-autotable": "^3.8.4",
     "link-preview-js": "^3.0.0",
     "lucide-react": "^0.453.0",
     "multer": "^2.0.2",

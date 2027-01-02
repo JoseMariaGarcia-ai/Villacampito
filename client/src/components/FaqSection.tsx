@@ -58,7 +58,7 @@ const PREGUNTAS: Array<{ p: string; r: React.ReactNode }> = [
   },
   {
     p: "¿Hay descuentos?",
-    r: "Sí: si reservas 2 o más días entre semana (de lunes a jueves), esos días tienen un 20 % de descuento. Y en agosto, reservando 2 semanas o más, también un 20 % de descuento. El calendario te da el precio final al momento.",
+    r: "Sí: si reservas 2 o más días entre semana (de lunes a jueves), esos días tienen un 20 % de descuento. En las estancias de más de 7 días (fuera de agosto), la primera semana va a su precio y las noches a partir de la octava tienen un 20 % de descuento. En agosto, de lunes a lunes: semana 3.500 €, quincena 6.500 €, 3 semanas 9.500 € y 4 semanas 12.000 €. El calendario te da el precio final al momento.",
   },
   {
     p: "¿Cuántas personas pueden alojarse?",
@@ -82,7 +82,7 @@ const PREGUNTAS: Array<{ p: string; r: React.ReactNode }> = [
   },
   {
     p: "¿Por qué algunas fechas dicen «consulta»?",
-    r: "Son fechas con precio especial (Navidad, Fin de Año, Feria, Mundial de Motociclismo, puentes…) o estancias largas. Escríbenos por WhatsApp y te damos el precio al momento.",
+    r: "Son fechas con precio especial que aún no tienen precio publicado (por ejemplo, eventos cuya fecha todavía no se ha anunciado). Los puentes, Semana Santa, Navidad, Fin de Año y los eventos con precio se reservan directamente en el calendario. Para la consulta, escríbenos por WhatsApp y te damos el precio al momento.",
   },
   {
     p: "Tengo otra duda",

@@ -328,6 +328,76 @@ export const appRouter = router({
         return { ok: true, total: input.fechas.length };
       }),
 
+    contabilidad: adminProcedure.input(z.object({ anio: z.number().int().min(2020).max(2100) })).query(async ({ input }) => {
+      const { resumenAnio, pendientesDeApuntar } = await import("./contabilidad");
+      const [resumen, anterior, pendientes] = await Promise.all([resumenAnio(input.anio), resumenAnio(input.anio - 1), pendientesDeApuntar()]);
+      return { ...resumen, anterior: { total: anterior.total, meses: anterior.meses.map((m) => m.importe), reservas: anterior.reservas }, pendientes };
+    }),
+
+    contabilidadLineas: adminProcedure.input(z.object({ desde: fechaValida, hasta: fechaValida })).query(async ({ input }) => {
+      const { lineasContabilidad } = await import("./contabilidad");
+      return { lineas: await lineasContabilidad(input.desde, input.hasta) };
+    }),
+
+    guardarApunte: adminProcedure
+      .input(
+        z.object({
+          id: z.number().int().positive().optional(),
+          nombre: z.string().trim().min(1).max(200),
+          telefono: z.string().trim().max(30).nullable().optional(),
+          importe: z.number().min(0).max(1_000_000),
+          canal: z.enum(["booking", "airbnb", "vrbo", "directo", "otro"]),
+          bizum: z.number().min(0).max(1_000_000).nullable().optional(),
+          efectivo: z.number().min(0).max(1_000_000).nullable().optional(),
+          mesContable: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).nullable().optional(),
+          entrada: fechaValida,
+          salida: fechaValida.nullable().optional(),
+          notas: z.string().trim().max(300).nullable().optional(),
+        })
+      )
+      .mutation(async ({ input }) => {
+        const { crearApunte, editarApunte } = await import("./contabilidad");
+        const { id, password: _p, ...datos } = input as typeof input & { password?: string };
+        const error = id ? await editarApunte(id, datos) : await crearApunte(datos);
+        if (error) throw new TRPCError({ code: "BAD_REQUEST", message: error });
+        return { ok: true };
+      }),
+
+    borrarApunte: adminProcedure.input(z.object({ id: z.number().int().positive() })).mutation(async ({ input }) => {
+      const { borrarApunte } = await import("./contabilidad");
+      await borrarApunte(input.id);
+      return { ok: true };
+    }),
+
+    puentes: adminProcedure.query(async () => {
+      const { listarPuentes } = await import("./reservas");
+      return { puentes: await listarPuentes() };
+    }),
+
+    guardarPuente: adminProcedure
+      .input(
+        z.object({
+          id: z.number().int().positive().optional(),
+          nombre: z.string().trim().min(1).max(100),
+          desde: fechaValida,
+          hasta: fechaValida,
+          minimo: z.number().int().min(1).max(14),
+          precios: z.record(z.string().regex(/^\d{1,2}$/), z.number().int().min(1).max(100_000)),
+        })
+      )
+      .mutation(async ({ input }) => {
+        const { guardarPuente } = await import("./reservas");
+        const error = await guardarPuente(input);
+        if (error) throw new TRPCError({ code: "BAD_REQUEST", message: error });
+        return { ok: true };
+      }),
+
+    borrarPuente: adminProcedure.input(z.object({ id: z.number().int().positive() })).mutation(async ({ input }) => {
+      const { borrarPuente } = await import("./reservas");
+      await borrarPuente(input.id);
+      return { ok: true };
+    }),
+
     quitarAjustes: adminProcedure
       .input(z.object({ fechas: z.array(fechaValida).min(1).max(400) }))
       .mutation(async ({ input }) => {

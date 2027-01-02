@@ -8,7 +8,7 @@
 import { useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight, Loader2, Pencil } from "lucide-react";
 import { trpc } from "@/lib/trpc";
-import { diaSemana, etiquetaDia, fechaCorta, miles, type AjusteDia } from "@shared/tarifas";
+import { diaSemana, etiquetaDia, fechaCorta, miles, type AjusteDia, type Puente } from "@shared/tarifas";
 
 /** «7/5/2027, 8/5/2027» → ["2027-05-07", "2027-05-08"] (null si algún día no es válido). */
 function diasDeTexto(texto: string): string[] | null {
@@ -51,6 +51,8 @@ export default function PreciosPorDia({ password }: { password: string }) {
   const ajustesQ = trpc.reservas.ajustes.useQuery({ password });
   const especialesQ = trpc.reservas.especiales.useQuery({ password });
   const ocupadosQ = trpc.calendar.getOccupiedDates.useQuery();
+  const puentesQ = trpc.reservas.puentes.useQuery({ password });
+  const puentes = (puentesQ.data?.puentes ?? []) as Puente[];
   const refrescar = () => {
     utils.reservas.ajustes.invalidate();
     utils.reservas.disponibilidad.invalidate();
@@ -147,13 +149,15 @@ export default function PreciosPorDia({ password }: { password: string }) {
         <div className="grid grid-cols-7 gap-1">
           {celdasMes(anio, mes).map((dia, i) => {
             if (!dia) return <div key={`h${i}`} />;
-            const et = etiquetaDia(dia, especiales, ajustes);
+            const et = etiquetaDia(dia, especiales, ajustes, puentes);
             const a = ajustes.get(dia);
             const sel = seleccion.includes(dia);
             const ocupado = ocupados.has(dia);
             const texto =
               et.tipo === "precio"
                 ? `${miles(et.importe)}€`
+                : et.tipo === "puente"
+                ? "puente"
                 : et.tipo === "minimo2"
                 ? "mín 2"
                 : et.tipo === "semana"

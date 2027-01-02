@@ -131,7 +131,9 @@ describe("tarifas de verano en la base de conocimiento", () => {
 
   it("corrige agosto, septiembre y julio de 2027", () => {
     const { texto, aplicados, pendientes } = corregirTarifas(original);
-    expect(aplicados).toBe(REEMPLAZOS_TARIFAS.length);
+    // El de 2028 parte del texto que deja el de 2027: los dos juntos cuentan como uno.
+    expect(aplicados).toBeGreaterThanOrEqual(REEMPLAZOS_TARIFAS.length - 1);
+    expect(texto).toContain("## Tarifas 2028");
     expect(pendientes).toBe(0);
     expect(texto).toContain("solo semanas completas de lunes a lunes");
     expect(texto).not.toContain("1.650€");

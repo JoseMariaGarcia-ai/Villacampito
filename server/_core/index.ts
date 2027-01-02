@@ -201,6 +201,29 @@ async function runMigrations() {
     } catch (err: any) {
       if (err?.code !== "ER_DUP_FIELDNAME") throw err;
     }
+    await conn.execute(`CREATE TABLE IF NOT EXISTS \`contabilidadApuntes\` (
+      \`id\` INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+      \`nombre\` VARCHAR(200) NOT NULL,
+      \`telefono\` VARCHAR(30) NULL,
+      \`importeCent\` INT NOT NULL,
+      \`canal\` VARCHAR(20) NOT NULL,
+      \`bizumCent\` INT NULL,
+      \`efectivoCent\` INT NULL,
+      \`entrada\` VARCHAR(10) NOT NULL,
+      \`salida\` VARCHAR(10) NULL,
+      \`mesContable\` VARCHAR(7) NULL,
+      \`notas\` VARCHAR(300) NULL,
+      \`createdAt\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      INDEX \`porEntrada\` (\`entrada\`)
+    )`);
+    await conn.execute(`CREATE TABLE IF NOT EXISTS \`puentes\` (
+      \`id\` INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+      \`nombre\` VARCHAR(100) NOT NULL,
+      \`desde\` VARCHAR(10) NOT NULL,
+      \`hasta\` VARCHAR(10) NOT NULL,
+      \`minimo\` INT NOT NULL DEFAULT 2,
+      \`precios\` VARCHAR(300) NOT NULL
+    )`);
     // Sincronización con Booking por iCal.
     await conn.execute(`CREATE TABLE IF NOT EXISTS \`calendarioExterno\` (
       \`fecha\` VARCHAR(10) NOT NULL,

@@ -170,10 +170,10 @@ export default function PricingSection() {
               <AlertTriangle className="w-5 h-5 text-[oklch(0.72_0.15_60)] flex-shrink-0 mt-0.5" />
               <div>
                 <p className="font-heading font-bold text-[oklch(0.28_0.07_245)] text-sm mb-1">
-                  Fechas especiales — Consultar
+                  Puentes y fechas especiales
                 </p>
                 <p className="text-[oklch(0.5_0.01_250)] text-sm leading-relaxed">
-                  Puentes, Navidad, Fin de Año, Festivos, Mundial de Motociclismo, Puro Latino y Feria tienen precios especiales. Consúltanos por WhatsApp.
+                  Los puentes, Semana Santa, Navidad, Fin de Año, Feria, Mundial de Motociclismo y Puro Latino tienen precios propios y mínimo de noches: los verás al elegir las fechas en el calendario. En los puentes el precio es por el total de noches (por ejemplo, 2 noches 560 € y 3 noches 660 €). Si alguna fecha dice «consulta», escríbenos por WhatsApp.
                 </p>
               </div>
             </motion.div>

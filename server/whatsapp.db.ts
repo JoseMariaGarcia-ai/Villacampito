@@ -439,62 +439,65 @@ Villa de alquiler vacacional situada en El Puerto de Santa María (Cádiz), en l
 - Check-in: 14:00h
 - Check-out: 10:00h (consultar posibilidad de otros horarios)
 
-## Tarifas 2026 (en euros, por estancia salvo que se indique otra cosa)
+## Tarifas 2026 (en euros, por estancia salvo que se indique otra cosa; precios actualizados el 2 de enero de 2027)
 
 ### Enero — Febrero — Marzo / Octubre — Noviembre — Diciembre
-- Día entre semana: 250€ (2 o más días entre semana: 20% de descuento en esos días)
-- Viernes: 350€ | Sábado: 350€ | Domingo: 250€
-- Fin de semana 2 días: 550€ | 3 días: 650€
-- Semanas y quincenas: consultar
+- Día entre semana: 260€ (2 o más días entre semana: 20% de descuento en esos días)
+- Viernes: 360€ | Sábado: 360€ | Domingo: 260€
+- Fin de semana 2 días: 560€ | 3 días: 660€
+- Más de 7 días (quincenas incluidas): la primera semana a su precio y 20% de descuento en las noches a partir de la 8.ª
 
 ### Abril
-- Día entre semana: 250€ (2 o más días entre semana: 20% de descuento en esos días)
+- Día entre semana: 260€ (2 o más días entre semana: 20% de descuento en esos días)
 - Viernes: 450€ | Sábado: 450€ | Domingo: 300€
 - Fin de semana 2 días: 650€ | 3 días: 750€
-- Semanas y quincenas: consultar
+- Más de 7 días (quincenas incluidas): la primera semana a su precio y 20% de descuento en las noches a partir de la 8.ª
 
 ### 1 Mayo — 11 Junio
-- Día entre semana: 350€ (2 o más días entre semana: 20% de descuento en esos días)
+- Día entre semana: 360€ (2 o más días entre semana: 20% de descuento en esos días)
 - Fin de semana 2 días: 1.050€ | 3 días: 1.250€
 - Semana (lunes a lunes): 2.050€
-- Quincenas: consultar
+- Más de 7 días (quincenas incluidas): la primera semana a su precio y 20% de descuento en las noches a partir de la 8.ª
 
 ### 12 Junio — 3 Agosto
 - Día entre semana: 450€ (2 o más días entre semana: 20% de descuento en esos días)
 - Fin de semana 2 días: 1.550€ | 3 días: 1.850€
 - Semana (lunes a lunes): 3.050€
-- Quincenas: consultar
+- Más de 7 días (quincenas incluidas): la primera semana a su precio y 20% de descuento en las noches a partir de la 8.ª
 
 ### Agosto (solo semanas completas de lunes a lunes; en 2026 desde el lunes 3)
 - Semana (lunes a lunes): 3.500€
 - En agosto NO se alquilan días sueltos ni fines de semana: solo semanas completas de lunes a lunes.
-- 2 semanas o más (de lunes a lunes): 20% de descuento (2 semanas: 5.600€)
+- Quincena (de lunes a lunes): 6.500€ | 3 semanas: 9.500€ | 4 semanas: 12.000€
 
 ### 1 — 15 Septiembre
-- Día entre semana: 350€ (2 o más días entre semana: 20% de descuento en esos días)
+- Día entre semana: 360€ (2 o más días entre semana: 20% de descuento en esos días)
 - Fin de semana 2 días: 1.250€ | 3 días: 1.550€
 - Semana (lunes a lunes): 2.050€
-- Quincenas: consultar
+- Más de 7 días (quincenas incluidas): la primera semana a su precio y 20% de descuento en las noches a partir de la 8.ª
 
 ### 16 — 30 Septiembre
-(El 15 de septiembre va con el tramo anterior: día entre semana 350€.)
-- Día entre semana: 250€ (2 o más días entre semana: 20% de descuento en esos días)
+(El 15 de septiembre va con el tramo anterior: día entre semana 360€.)
+- Día entre semana: 260€ (2 o más días entre semana: 20% de descuento en esos días)
 - Fin de semana 2 días: 1.050€ | 3 días: 1.250€
 - Semana (lunes a lunes): 1.550€
-- Quincenas: consultar
+- Más de 7 días (quincenas incluidas): la primera semana a su precio y 20% de descuento en las noches a partir de la 8.ª
 
 ## Tarifas 2027
 Mismas tarifas que 2026 con estas fechas ajustadas: 1 Mayo–13 Junio (como 1 Mayo–11 Junio 2026), 14 Junio–1 Agosto (como 12 Junio–3 Agosto 2026; el fin de semana del sábado 31 de julio y domingo 1 de agosto se alquila como fin de semana de 2 días, 1.550€), 1–12 Septiembre (como 1–15 Septiembre 2026), 13–30 Septiembre (como 16–30 Septiembre 2026). Enero-Marzo, Abril y Octubre-Diciembre son iguales que 2026. Agosto 2027: solo semanas completas de lunes a lunes desde el lunes 2 de agosto, 3.500€.
 
+## Tarifas 2028
+Mismos precios que 2027 con estas fechas: Enero–Marzo, Abril y Octubre–Diciembre como siempre; 1 Mayo–11 Junio (como 1 Mayo–13 Junio); 12 Junio–30 Julio (verano); Agosto 2028: solo semanas completas de lunes a lunes desde el lunes 31 de julio hasta el lunes 28 de agosto (semana 3.500€, quincena 6.500€, 3 semanas 9.500€, 4 semanas 12.000€); 28 Agosto–10 Septiembre (como 1–12 Septiembre 2027); 11–30 Septiembre (como 13–30 Septiembre 2027).
+
 ## Fechas especiales
-Puentes, Navidad, Fin de Año, Festivos, Mundial de Motociclismo, Puro Latino y Feria tienen precios especiales — siempre hay que consultar con el propietario, no dar un precio de las tablas normales para esas fechas.
+Los puentes, Semana Santa, Feria, Mundial de Motociclismo, Puro Latino, Navidad y Fin de Año tienen precios propios: los que ya tienen precio están en el apartado «Puentes, eventos y fechas especiales» (más abajo), con su mínimo de noches, y esos sí se pueden dar. En los puentes, el precio es por el total de noches que se reserven dentro del puente (p. ej. 2 noches 560€, 3 noches 660€), y las noches de fuera del puente van a su precio normal. Si una fecha especial no tiene precio, hay que consultar con el propietario: nunca dar un precio de las tablas normales para esas fechas.
 
 ## Contacto
 - WhatsApp / reservas: +34 640 723 374 (este mismo número)
 - Reserva online en https://villacampito.com/#reservar: calendario con el precio de cada día, pago con tarjeta y confirmación (vale) por WhatsApp y correo. Nombre, teléfono, correo y número de personas (máximo 8) obligatorios.
 - La reserva es firme y, una vez reservada, no tiene devolución.
 - El día antes de la llegada se le llama o se le escribe por WhatsApp con las instrucciones de entrada.
-- También se puede reservar o consultar por WhatsApp; las fechas especiales siempre por WhatsApp.
+- También se puede reservar o consultar por WhatsApp; las fechas especiales sin precio, siempre por WhatsApp.
 
 ## Zona — El Puerto de Santa María (información turística para huéspedes)
 ### Qué ver

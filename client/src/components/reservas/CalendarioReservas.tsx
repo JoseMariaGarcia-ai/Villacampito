@@ -23,6 +23,8 @@ import {
   HORA_ENTRADA,
   HORA_SALIDA,
   type AjusteDia,
+  type Puente,
+  puenteDe,
   type Cotizacion,
 } from "@shared/tarifas";
 import { ofertaMasDias, type OfertaDias, type OpcionDias } from "@shared/ofertasDias";
@@ -56,17 +58,24 @@ function finPropuesto(
   dia: string,
   especiales: ReadonlySet<string>,
   ajustes: ReadonlyMap<string, AjusteDia>,
-  ocupados: ReadonlySet<string> = new Set()
+  ocupados: ReadonlySet<string> = new Set(),
+  puentes: readonly Puente[] = []
 ): string {
-  const fin = finMinimo(dia, especiales, ajustes);
+  const fin = finMinimo(dia, especiales, ajustes, puentes);
   // Nunca se propone una estancia que pise un día reservado.
   for (let d = dia; d <= fin; d = sumarDias(d, 1)) if (ocupados.has(d)) return dia;
   return fin;
 }
 
-function finMinimo(dia: string, especiales: ReadonlySet<string>, ajustes: ReadonlyMap<string, AjusteDia>): string {
-  const minimo = minimoDelDia(dia, especiales, ajustes);
+function finMinimo(
+  dia: string,
+  especiales: ReadonlySet<string>,
+  ajustes: ReadonlyMap<string, AjusteDia>,
+  puentes: readonly Puente[] = []
+): string {
+  const minimo = minimoDelDia(dia, especiales, ajustes, puentes);
   if (minimo <= 1) return dia;
+  if (puenteDe(dia, puentes)) return sumarDias(dia, minimo - 1);
   // La semana de agosto solo si se empieza en lunes; el fin de semana solo desde viernes o sábado.
   const ds = diaSemana(dia);
   const aMano = !!ajustes.get(dia)?.minimo || !!ajustes.get(dia)?.incluir?.length;
@@ -102,6 +111,7 @@ export default function CalendarioReservas() {
       ),
     [data]
   );
+  const puentes = useMemo<Puente[]>(() => (data?.puentes ?? []) as Puente[], [data]);
   const primerDia = data?.primerDiaReservable ?? "9999-12-31";
   useEffect(() => {
     if (mesAjustado || !data?.primerDiaReservable) return;
@@ -112,8 +122,8 @@ export default function CalendarioReservas() {
 
   const cotizacion: Cotizacion | null = useMemo(() => {
     if (!inicio || !fin || !data) return null;
-    return cotizar(inicio, fin, { ocupados, especiales, primerDiaReservable: primerDia, ajustes });
-  }, [inicio, fin, data, ocupados, especiales, primerDia, ajustes]);
+    return cotizar(inicio, fin, { ocupados, especiales, primerDiaReservable: primerDia, ajustes, puentes });
+  }, [inicio, fin, data, ocupados, especiales, primerDia, ajustes, puentes]);
 
   if (isLoading) {
     return (
@@ -133,13 +143,13 @@ export default function CalendarioReservas() {
   }
 
   const celdas = celdasMes(anio, mes);
-  const ctxCot = { ocupados, especiales, primerDiaReservable: primerDia, ajustes };
+  const ctxCot = { ocupados, especiales, primerDiaReservable: primerDia, ajustes, puentes };
   /** Un día libre sirve si alguna estancia con él como entrada o como último día es válida. */
   const sirve = (dia: string): boolean => {
     // Agosto: sirve si su semana de lunes a lunes está libre.
     const lunes = lunesDeAgosto(dia);
     if (lunes) return cotizar(lunes, sumarDias(lunes, 6), ctxCot).tipo === "precio";
-    if (cotizar(dia, finPropuesto(dia, especiales, ajustes, ocupados), ctxCot).tipo !== "no_disponible") return true;
+    if (cotizar(dia, finPropuesto(dia, especiales, ajustes, ocupados, puentes), ctxCot).tipo !== "no_disponible") return true;
     for (let k = 1; k <= 6; k++) {
       const desde = sumarDias(dia, -k);
       if (desde < primerDia || ocupados.has(desde)) break;
@@ -206,7 +216,7 @@ export default function CalendarioReservas() {
       if (primero && primero < entrada && !diasEntre(primero, dia).some((d) => ocupados.has(d))) entrada = primero;
       setInicio(entrada);
       setAncla(dia);
-      const finMin = finPropuesto(entrada, especiales, ajustes, ocupados);
+      const finMin = finPropuesto(entrada, especiales, ajustes, ocupados, puentes);
       setFin(finMin < dia ? dia : finMin);
       setCompleto(false);
       return;
@@ -279,7 +289,7 @@ export default function CalendarioReservas() {
           const ocupado = ocupados.has(dia);
           const seleccionado = !!inicio && !!fin && dia >= inicio && dia <= fin;
           const extremo = dia === inicio || dia === fin;
-          const et = etiquetaDia(dia, especiales, ajustes);
+          const et = etiquetaDia(dia, especiales, ajustes, puentes);
           const libreSinUso = !pasado && !ocupado && !sirve(dia);
           const texto = pasado
             ? ""
@@ -289,6 +299,8 @@ export default function CalendarioReservas() {
             ? "no disp."
             : et.tipo === "precio"
               ? `${miles(et.importe)}€${et.minimo ? ` ·${et.minimo}d` : ""}`
+              : et.tipo === "puente"
+              ? `puente ·${et.minimo}n`
               : et.tipo === "minimo2"
               ? `mín ${et.minimo ?? 2}`
               : et.tipo === "semana"
@@ -350,6 +362,7 @@ export default function CalendarioReservas() {
         </span>
         <span>mín 2: fin de semana de 2 días</span>
         {Array.from(ajustes.values()).some((a) => (a.minimo ?? 0) > 1) && <span>«·Nd»: mínimo N días</span>}
+        {puentes.length > 0 && <span>puente ·Nn: precio según las noches (mínimo N)</span>}
         <span>semana: de lunes a lunes</span>
         <span>consulta: precio especial</span>
       </div>
@@ -363,7 +376,7 @@ export default function CalendarioReservas() {
           </p>
         ) : (
           <ResumenSeleccion
-            aviso={inicio ? textoMinimo(inicio, especiales, ajustes) : null}
+            aviso={inicio ? textoMinimo(inicio, especiales, ajustes, puentes) : null}
             oferta={oferta}
             onElegir={elegirOpcion}
             cotizacion={cotizacion}

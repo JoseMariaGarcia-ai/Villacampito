@@ -8,6 +8,7 @@ import { useState } from "react";
 import { Loader2, Trash2, Send, Star, UserCheck, RefreshCw, Copy, Link2, CreditCard } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import PreciosPorDia from "./PreciosPorDia";
+import PuentesPanel from "./PuentesPanel";
 import { diasEntre, euros, fechaCorta, esFechaValida, sumarDias } from "@shared/tarifas";
 
 const localizador = (id: number) => `VC-${String(id).padStart(4, "0")}`;
@@ -137,6 +138,8 @@ export default function ReservasPanel({ password }: { password: string }) {
       <ConexionStripe password={password} />
       <SincronizacionBooking password={password} canal="booking" />
       <SincronizacionBooking password={password} canal="vrbo" />
+
+      <PuentesPanel password={password} />
 
       <PreciosPorDia password={password} />
 

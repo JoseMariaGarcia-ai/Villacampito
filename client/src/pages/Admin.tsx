@@ -7,6 +7,7 @@ import {
 } from "lucide-react";
 import WhatsAppPanel from "@/components/admin/WhatsAppPanel";
 import ReservasPanel from "@/components/admin/ReservasPanel";
+import ContabilidadPanel from "@/components/admin/ContabilidadPanel";
 
 const DAYS_ES = ["LU", "MA", "MI", "JU", "VI", "SA", "DO"];
 const MONTHS_ES = [
@@ -666,7 +667,7 @@ export default function Admin() {
   const [password, setPassword] = useState("");
   const [authenticated, setAuthenticated] = useState(false);
   const [error, setError] = useState("");
-  const [activeTab, setActiveTab] = useState<"calendar" | "reservas" | "offers" | "clients" | "whatsapp">("calendar");
+  const [activeTab, setActiveTab] = useState<"calendar" | "reservas" | "contabilidad" | "offers" | "clients" | "whatsapp">("calendar");
 
   const verifyMutation = trpc.calendar.verifyPassword.useMutation({
     onSuccess: () => { setAuthenticated(true); setError(""); },
@@ -779,6 +780,18 @@ export default function Admin() {
             </span>
           </button>
           <button
+            onClick={() => setActiveTab("contabilidad")}
+            className={`shrink-0 whitespace-nowrap px-4 py-3 text-sm font-medium border-b-2 transition-colors ${
+              activeTab === "contabilidad"
+                ? "border-[oklch(0.28_0.07_245)] text-[oklch(0.28_0.07_245)]"
+                : "border-transparent text-gray-500 hover:text-gray-700"
+            }`}
+          >
+            <span className="flex items-center gap-2">
+              <BarChart3 className="w-4 h-4" /> Contabilidad
+            </span>
+          </button>
+          <button
             onClick={() => setActiveTab("offers")}
             className={`shrink-0 whitespace-nowrap px-4 py-3 text-sm font-medium border-b-2 transition-colors ${
               activeTab === "offers"
@@ -881,6 +894,12 @@ export default function Admin() {
         {activeTab === "reservas" && (
           <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-6">
             <ReservasPanel password={password} />
+          </div>
+        )}
+
+        {activeTab === "contabilidad" && (
+          <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-6">
+            <ContabilidadPanel password={password} />
           </div>
         )}
 

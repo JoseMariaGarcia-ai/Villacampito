@@ -98,6 +98,20 @@ Lo que haces tú (o Chrome):
 - [ ] Hacer una reserva de prueba real cuando esté Stripe (puedes anularla y devolverla desde
       Stripe).
 
+## 5. Fechas de eventos de 2028 por confirmar (apuntado el 02/01/2027)
+Las tarifas de 2028 ya están puestas con la misma lógica que 2027, y el puente de Semana Santa
+(del jueves 13 al domingo 16 de abril). Los demás puentes de 2028 (Pilar, diciembre, Navidad y
+Fin de año) también están puestos (ok del dueño del 02/01/2027). Agosto de 2028 va del lunes
+31 de julio al lunes 28 de agosto. Mientras no se sepan las fechas de estos eventos, del 20 de
+abril al 21 de mayo y del 20 al 30 de julio de 2028 salen como «consulta»; al anunciarse, quitar
+esa fecha especial y poner el evento:
+- [ ] Feria del Caballo de Jerez 2028 (regla de los puentes, como en 2027).
+- [ ] Feria de El Puerto 2028 (en 2027: martes y miércoles 360 €, domingo 450 €).
+- [ ] Gran Premio de Motociclismo de Jerez 2028 (en 2027: jueves 750 €, viernes y sábado
+      1.250 €, domingo 750 €; mínimo 2 días con viernes y sábado obligatorios).
+- [ ] Puro Latino 2028 (en 2027: viernes y sábado 3.000 €, una noche más 3.500 €, 4 noches
+      4.000 €; viernes y sábado obligatorios).
+
 ## Cómo se calcula el precio (shared/tarifas.ts)
 - Cada día a su precio de la tabla de tarifas; viernes+sábado, sábado+domingo o viernes a
   domingo, con el precio de fin de semana de 2 o 3 días.

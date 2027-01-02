@@ -5,6 +5,7 @@
 // Caché de Anthropic: las herramientas, el prompt, la base de conocimiento y las
 // instrucciones de reserva van marcadas como cacheables (son fijas); la fecha
 // de hoy, la disponibilidad y la conversación no.
+import { textoPuente, listaDeDias, fechaLarga, obligatoriosDelPuente } from "../shared/tarifas";
 
 import Anthropic from "@anthropic-ai/sdk";
 import {
@@ -61,6 +62,37 @@ export type RespuestaIA = { texto: string; reserva: ReservaDelTurno | null };
  * Build the availability section dynamically so Claude always has
  * up-to-date occupied dates when answering booking questions.
  */
+/**
+ * Puentes y eventos con su precio (del panel): FlavIA los conoce sin tener que
+ * consultar; para unas fechas concretas, igualmente usa las herramientas.
+ */
+export async function seccionEventos(): Promise<string> {
+  const hoy = hoyEnMadrid().iso;
+  const { listarPuentes, listarFechasEspeciales, listarAjustes } = await import("./reservas");
+  const [puentes, especiales, ajustes] = await Promise.all([listarPuentes(hoy), listarFechasEspeciales(), listarAjustes(hoy)]);
+  const precio = new Map(ajustes.map((a) => [a.fecha, a]));
+  const mapa = new Map(ajustes.map((a) => [a.fecha, { precio: a.precio, minimo: a.minimo, incluir: a.incluir ?? null }]));
+  const lineas: string[] = puentes.map(
+    (p) => `- ${textoPuente(p, obligatoriosDelPuente(p, mapa))} Fuera del puente, cada noche a su precio normal.`
+  );
+  // Fechas especiales con precio puesto a mano (p. ej. MotoGP), agrupadas por motivo.
+  const porMotivo = new Map<string, string[]>();
+  for (const e of especiales) {
+    if (e.fecha < hoy || puentes.some((p) => e.fecha >= p.desde && e.fecha <= p.hasta)) continue;
+    const a = precio.get(e.fecha);
+    const txt = a?.precio != null ? `${fechaLarga(e.fecha).replace(/ de \d{4}$/, "")} ${a.precio} €` : `${fechaLarga(e.fecha).replace(/ de \d{4}$/, "")} (precio a consultar)`;
+    const motivo = e.motivo || "Fecha especial";
+    porMotivo.set(motivo, [...(porMotivo.get(motivo) ?? []), txt]);
+    const inc = a?.incluir?.filter((d) => d !== e.fecha);
+    if (inc?.length && !porMotivo.get(motivo)!.some((t) => t.startsWith("obligatorio"))) {
+      porMotivo.get(motivo)!.push(`obligatorio incluir ${listaDeDias(a!.incluir!)}`);
+    }
+  }
+  porMotivo.forEach((dias, motivo) => lineas.push(`- ${motivo}: ${dias.join("; ")}.`));
+  if (!lineas.length) return "";
+  return `\n\n## Puentes, eventos y fechas especiales (precios del panel)\n${lineas.join("\n")}\nPara dar el precio de unas fechas concretas usa igualmente consultar_fechas.`;
+}
+
 async function buildAvailabilitySection(): Promise<string> {
   const hoy = hoyEnMadrid();
   const cabecera = `## Fecha de hoy\nHoy es ${hoy.texto} (${hoy.iso}), hora de España.`;
@@ -237,7 +269,7 @@ export function precioSinRespaldo(texto: string, historial: Array<{ role: string
 export async function generateReply(conversationId: number, incomingText: string): Promise<RespuestaIA> {
   const conversacion = await getConversationById(conversationId);
   const telefono = conversacion?.phone ?? null;
-  const [systemPrompt, knowledge, availability, history, yaSePresento, reservasCliente] = await Promise.all([
+  const [systemPrompt, knowledge, availability, history, yaSePresento, reservasCliente, eventos] = await Promise.all([
     getVillaPrompt(),
     getVillaKnowledge(),
     buildAvailabilitySection(),
@@ -251,6 +283,10 @@ export async function generateReply(conversationId: number, incomingText: string
     ]).catch((err) => {
       console.error("[FlavIA] No se han podido leer las reservas del cliente:", err);
       return [] as ReservaDelCliente[];
+    }),
+    seccionEventos().catch((err) => {
+      console.error("[FlavIA] No se han podido leer los puentes y eventos:", err);
+      return "";
     }),
   ]);
 
@@ -266,7 +302,7 @@ export async function generateReply(conversationId: number, incomingText: string
     { type: "text", text: knowledge, cache_control: { type: "ephemeral" } },
     { type: "text", text: INSTRUCCIONES_AGENTE, cache_control: { type: "ephemeral" } },
     // La fecha, la disponibilidad y las reservas del cliente cambian: sin caché.
-    { type: "text", text: availability + seccionReservasCliente(reservasCliente) },
+    { type: "text", text: availability + eventos + seccionReservasCliente(reservasCliente) },
   ].filter((b) => b.text && b.text.trim()) as unknown as Anthropic.TextBlockParam[];
   const tools = HERRAMIENTAS.map((t, i) =>
     i === HERRAMIENTAS.length - 1 ? ({ ...t, cache_control: { type: "ephemeral" } } as unknown as Anthropic.Tool) : t
@@ -331,7 +367,7 @@ export async function generateReply(conversationId: number, incomingText: string
         .split("\n")
         .filter((l) => /fianza|limpieza|mascota|perro|cuna|toalla|s[aá]bana|suplemento|extra/i.test(l))
         .join("\n");
-      const respaldo = [extrasCasa, turno.resultados, ...reservasCliente.map((r) => `${r.importe} €`)].join("\n");
+      const respaldo = [extrasCasa, eventos, turno.resultados, ...reservasCliente.map((r) => `${r.importe} €`)].join("\n");
       if (!avisoPrecio && !ultima && !turno.reserva && turno.consultas === 0 && precioSinRespaldo(textoFinal, historial, respaldo)) {
         avisoPrecio = true;
         messages.push({ role: "assistant", content: response.content });

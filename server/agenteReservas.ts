@@ -9,7 +9,7 @@
 // correo, y el dueño su aviso.
 
 import type Anthropic from "@anthropic-ai/sdk";
-import { listaDeDias,
+import { textoPuente, obligatoriosDelPuente, listaDeDias,
   cotizar,
   diasEntre,
   esFechaValida,
@@ -50,7 +50,7 @@ export const INSTRUCCIONES_AGENTE = `## Quién eres y cómo reservas (estas inst
   · Si pide un solo día entre semana (de lunes a jueves): dale su precio y ofrécele 2 o 3 días seguidos con el 20 % de descuento, con el total y lo que le sale por día. Ejemplo de forma: «El martes sale por X €. Si te quedas martes y miércoles, tienes un 20 % de descuento: Y € los dos días (Z € por día)» (los importes, siempre los que te da la herramienta).
   · Si pregunta por un fin de semana de 2 días: dale su precio y el de 3 días (viernes a domingo); si el de 3 días sale a menos por día, díselo.
   · Ofrécelo UNA sola vez en la conversación; si dice que no o ya ha elegido, respeta lo que ha elegido y no vuelvas a ofrecerlo.
-- Si una fecha da «consultar» (fechas especiales como Feria, Semana Santa o Navidad, o estancias largas), no des precio: dile que le pasas la consulta al propietario y que le escribirá.
+- Si una fecha da «consultar» (una fecha especial sin precio, agosto de más de 4 semanas o años sin tarifas), no des precio: dile que le pasas la consulta al propietario y que le escribirá. Los puentes y eventos con precio (Semana Santa, Ferias, MotoGP, Puro Latino, Navidad, Fin de Año…) sí tienen precio: el que devuelva consultar_fechas. En un puente el precio es por el total de noches dentro del puente; si preguntan por un puente sin fechas exactas, explica la regla (mínimo de noches y precio según noches) y ofrece consultarlas.
 - RESERVAR: cuando quiera reservar, ofrécele las dos opciones en una frase: «Si quieres, te hago la reserva por aquí mismo y te mando el enlace de pago, o si lo prefieres puedes hacerla tú en la web: ${URL_RESERVAR}».
 - Para reservar por aquí necesitas: fechas de entrada y salida, nombre y apellidos, correo electrónico y número de personas (máximo ${CAPACIDAD_PERSONAS}). El teléfono es el de este WhatsApp (no lo pidas, salvo que la herramienta diga que falta).
 - Antes de crear la reserva, mándale en UN mensaje (sin nada más) el resumen: día de entrada y de salida con sus horas, número de personas, importe total, que la reserva es firme y una vez reservada no hay devolución, y que debe aceptar las normas de la casa (${URL_NORMAS}). Termina preguntando si lo confirma. Solo cuando conteste que sí, llama a crear_reserva con el mismo importe del resumen.
@@ -149,7 +149,7 @@ export function textoCotizacion(cot: Cotizacion, ctx: ContextoCotizacion): strin
       fechas,
     ].join("\n");
   }
-  const minimo = cot.dias.length ? textoMinimo(cot.dias[0], ctx.especiales, ctx.ajustes) : null;
+  const minimo = cot.dias.length ? textoMinimo(cot.dias[0], ctx.especiales, ctx.ajustes, ctx.puentes) : null;
   if (cot.tipo === "no_disponible") {
     const ocupados = cot.dias.filter((d) => ctx.ocupados.has(d));
     const lineas = [`NO SE PUEDE RESERVAR ASÍ. Motivo: ${cot.motivo}`, fechas];
@@ -173,8 +173,12 @@ function reglaDia(f: string, ctx: ContextoCotizacion): string {
 }
 
 function reglaDiaBase(f: string, ctx: ContextoCotizacion): string {
-  const e = etiquetaDia(f, ctx.especiales, ctx.ajustes);
+  const e = etiquetaDia(f, ctx.especiales, ctx.ajustes, ctx.puentes);
   switch (e.tipo) {
+    case "puente": {
+      const p = ctx.puentes?.find((x) => f >= x.desde && f <= x.hasta);
+      return p ? `puente: ${textoPuente(p, obligatoriosDelPuente(p, ctx.ajustes))}` : "puente (consultar_fechas para el precio)";
+    }
     case "precio":
       return e.minimo === 7
         ? `${euros(e.importe)}/día, solo semana completa de lunes a lunes`

@@ -272,6 +272,42 @@ export const diaAjustes = mysqlTable("diaAjustes", {
   incluir: varchar("incluir", { length: 200 }),
 });
 
+/**
+ * Contabilidad: reservas que no se pagan en la web (Booking, Vrbo, directas…),
+ * apuntadas a mano con el nombre, el teléfono y el importe.
+ */
+export const contabilidadApuntes = mysqlTable("contabilidadApuntes", {
+  id: int("id").autoincrement().primaryKey(),
+  nombre: varchar("nombre", { length: 200 }).notNull(),
+  telefono: varchar("telefono", { length: 30 }),
+  /** Importe en céntimos de euro. */
+  importeCent: int("importeCent").notNull(),
+  /** booking, airbnb, vrbo, directo u otro. */
+  canal: varchar("canal", { length: 20 }).notNull(),
+  /** Reservas directas: señal por Bizum al reservar y efectivo el día de la entrada (céntimos). */
+  bizumCent: int("bizumCent"),
+  efectivoCent: int("efectivoCent"),
+  /** Día de entrada (AAAA-MM-DD): el mes de la contabilidad. */
+  entrada: varchar("entrada", { length: 10 }).notNull(),
+  /** Día de salida (AAAA-MM-DD), opcional. */
+  salida: varchar("salida", { length: 10 }),
+  /** Mes en que cuenta en la contabilidad (AAAA-MM); vacío = el de la entrada. */
+  mesContable: varchar("mesContable", { length: 7 }),
+  notas: varchar("notas", { length: 300 }),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
+/** Puentes y eventos con precio según las noches (p. ej. 2 noches 560 €, 3 noches 660 €). */
+export const puentes = mysqlTable("puentes", {
+  id: int("id").autoincrement().primaryKey(),
+  nombre: varchar("nombre", { length: 100 }).notNull(),
+  desde: varchar("desde", { length: 10 }).notNull(),
+  hasta: varchar("hasta", { length: 10 }).notNull(),
+  minimo: int("minimo").notNull().default(2),
+  /** JSON: {"2": 560, "3": 660} (precio total según las noches dentro del puente). */
+  precios: varchar("precios", { length: 300 }).notNull(),
+});
+
 /* ── Sincronización con Booking (iCal) ── */
 
 /** Noches ocupadas en otro canal (Booking), leídas de su calendario iCal. Se rehacen en cada sincronización. */
