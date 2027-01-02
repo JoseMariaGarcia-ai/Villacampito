@@ -28,17 +28,26 @@ Objetivo: conectar el número de la villa (640 723 374) directamente con Meta po
 Business del móvil y, a la vez, el programa envía y recibe por la API. Cuando esté conectado y
 probado, se quita Baileys (la conexión actual por código QR, que se cae de vez en cuando).
 
-Lo que tienes que hacer tú (lo vemos juntos el día que lo montemos):
-- [ ] Que el número esté en la app **WhatsApp Business** (no en WhatsApp normal) y actualizada.
-- [ ] Cuenta de **Meta Business** (business.facebook.com) de la villa, a ser posible verificada.
-- [ ] En developers.facebook.com crear una app de tipo «Empresa» con el producto **WhatsApp** y
-      hacer el alta del número con la opción de **conectar un número de la app WhatsApp Business**
-      (coexistencia). Meta pide escanear un código desde la app del móvil y deja sincronizar
-      contactos y chats.
-- [ ] Darme por el formulario seguro (nunca en el chat): el **token permanente** de un usuario del
-      sistema con permisos de WhatsApp, el **identificador del número** (Phone number ID), el de la
-      **cuenta de WhatsApp Business** (WABA ID) y el **secreto de la app** (para comprobar la firma
-      de los avisos).
+Estado (02/01/2027):
+- [x] Número en la app WhatsApp Business.
+- [x] Cartera de Meta «Villa campito» con los datos de PPLT INVERSIONES 2022 SL y su NIF; accesos
+      limpios (solo tú y Flávia).
+- [x] App de Meta «Villa Campito» (App ID 1652097806164581) creada, con condiciones aceptadas,
+      registro integrado configurado, avisos (webhook) verificados con los campos messages y
+      smb_message_echoes, y PUBLICADA.
+- [x] Secreto de la app en Railway (META_WA_APP_SECRET).
+- [x] Programado en la web: botón «Conectar WhatsApp», avisos de Meta, envío por la API y el
+      interruptor «Usar la API oficial» (hasta pulsarlo todo sigue por la conexión antigua).
+- [ ] **Verificación de la empresa en Meta: EN REVISIÓN** (enviada el 02/01 con el registro público
+      de PPLT, Avda. Las Adelfas 30, y tu DNI). Meta tarda unos 2 días laborables. Sin ella, la
+      ventana de «Conectar WhatsApp» dice «Villa campito no puede registrar clientes en este
+      momento».
+- [ ] Cuando esté verificada: volver a pulsar «Conectar WhatsApp», elegir la cartera «Villa campito»
+      y «conectar tu app WhatsApp Business», y escanear el QR de ESA ventana con el móvil.
+      Si Meta exigiera además ser «proveedor de tecnología» (revisión de semanas), decidir entre
+      esperar o conectarlo por YCloud.
+- [ ] Después: token permanente de usuario del sistema en Railway (META_WA_TOKEN) y pulsar «Usar la
+      API oficial»; plantillas para el vale, el aviso de reserva y las campañas.
 
 Lo que hago yo:
 - Avisos de Meta (webhook) en el servidor para recibir los mensajes y pasarlos a la IA y al panel,
