@@ -60,7 +60,7 @@ Lo que hago yo:
 - [ ] **Cierra los días a mano en el panel de la web, no en Booking:** Booking solo exporta las
       fechas reservadas, así que un cierre hecho en Booking no llega a la web.
 
-## 3d. Conectar Vrbo / HomeAway con la web — PROGRAMADO (02/01/2027), falta conectarlo en Vrbo
+## 3d. Vrbo / HomeAway — CONECTADO (02/01/2027)
 Ya montado en la web:
 - La web lee también el calendario de Vrbo cada 15 minutos (mismos avisos de doble reserva) y tiene
   su apartado «Sincronización con Vrbo» en el panel, con su propia dirección «De la web a Vrbo».
@@ -71,12 +71,13 @@ Ya montado en la web:
   (o al revés), el panel avisa en rojo y esa dirección deja de llevar respaldo.
 
 Lo que haces tú (o Chrome):
-- [ ] Vrbo → Calendario → Importar/Exportar → «Exportar»: copiar la dirección .ics y pegarla en el
+- [x] Vrbo → Calendario → Importar/Exportar → «Exportar»: copiar la dirección .ics y pegarla en el
       panel → Reservas → «Sincronización con Vrbo» → «Conectar».
-- [ ] En Vrbo, el calendario importado «Web Villa Campito» lleva hoy la dirección de BOOKING:
+- [x] En Vrbo, el calendario importado «Web Villa Campito» lleva hoy la dirección de BOOKING:
       sustituirlo por la dirección «De la web a Vrbo» del panel (borrar el de Booking de la web).
-- [ ] Dejar en Vrbo el calendario de Booking y en Booking el de homeaway.es (conexión directa).
-- [ ] Opcional: quitar en Vrbo el bloqueo manual del 6-8 de febrero (ya le llega cerrado desde la web).
+- [x] Dejar en Vrbo el calendario de Booking y en Booking el de homeaway.es (conexión directa).
+- [x] Opcional: quitar en Vrbo el bloqueo manual del 6-8 de febrero (ya le llega cerrado desde la web).
+- Desde ahora, los días se cierran siempre en el panel de la web: así llegan a Booking y a Vrbo.
 
 ## 4. Revisar y decidir
 - [x] Varios días entre semana: 20 % de descuento en esos días (decidido el 17/12/2026).
