@@ -13,8 +13,7 @@ WhatsApp con el mensaje ya escrito (sin cobro).
 ## 2. Correo — HECHO (29/12/2026)
 - [x] Resend con el dominio villacampito.com verificado y su clave en Railway (`RESEND_API_KEY`).
 - [x] Cloudflare Email Routing: info@villacampito.com se reenvía a tu correo de iCloud.
-- [ ] Confirmar que te han llegado los dos correos de prueba del 29/12 («Prueba de correo» y
-      «Prueba de recepción en info@villacampito.com»). Si el segundo no llega, avísame.
+- [x] Los dos correos de prueba del 29/12 llegaron (confirmado el 02/01/2027).
 
 ## 3. WhatsApp
 - El aviso de cada reserva te llega al 629 54 10 73 (variable `AVISO_WHATSAPP` para cambiarlo)
@@ -22,7 +21,7 @@ WhatsApp con el mensaje ya escrito (sin cobro).
 - [ ] Mantener ese WhatsApp conectado (panel → WhatsApp). Si está desconectado, el mensaje se
       vuelve a intentar solo durante 48 horas; el correo sale igual.
 
-## 3b. Sustituir Baileys por la API oficial de WhatsApp (Meta, coexistencia) — PENDIENTE
+## 3b. Sustituir Baileys por la API oficial de WhatsApp (Meta, coexistencia) — EN MARCHA (02/01/2027)
 (Apuntado de nuevo el 29/12/2026 a petición del dueño.)
 Objetivo: conectar el número de la villa (640 723 374) directamente con Meta por la API oficial
 (WhatsApp Cloud API) en modo **coexistencia**: el número sigue funcionando en la app de WhatsApp
