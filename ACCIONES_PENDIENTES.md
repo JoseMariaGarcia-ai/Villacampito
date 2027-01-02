@@ -60,30 +60,23 @@ Lo que hago yo:
 - [ ] **Cierra los días a mano en el panel de la web, no en Booking:** Booking solo exporta las
       fechas reservadas, así que un cierre hecho en Booking no llega a la web.
 
-## 3d. Conectar Vrbo / HomeAway con la web — PENDIENTE (apuntado el 29/12/2026)
-Hoy Vrbo solo recibe las reservas de Booking (Booking le manda su calendario). No se entera de las
-reservas de la web ni de los días que cierres en el panel, y la web no se entera de las reservas de
-Vrbo: riesgo de doble reserva.
+## 3d. Conectar Vrbo / HomeAway con la web — PROGRAMADO (02/01/2027), falta conectarlo en Vrbo
+Ya montado en la web:
+- La web lee también el calendario de Vrbo cada 15 minutos (mismos avisos de doble reserva) y tiene
+  su apartado «Sincronización con Vrbo» en el panel, con su propia dirección «De la web a Vrbo».
+- **La web como respaldo:** la dirección de Booking lleva también las noches de Vrbo y la de Vrbo las
+  de Booking; nunca se le devuelven a una plataforma sus propias noches.
+- Freno contra bucles: el respaldo solo se activa cuando la web reconoce a cada plataforma leyendo SU
+  dirección (el panel lo dice: «Respaldo activo / en espera»); y si Vrbo usa la dirección de Booking
+  (o al revés), el panel avisa en rojo y esa dirección deja de llevar respaldo.
 
-Lo que hago yo:
-- Ampliar la sincronización para que admita más de un canal (ahora solo hay Booking): leer el
-  calendario de Vrbo cada 15 minutos, con los mismos avisos de doble reserva, y añadir su apartado
-  en el panel.
-- Dar una dirección «De la web a Vrbo» (la misma idea que la de Booking).
-- **La web como respaldo entre plataformas** (decidido el 29/12/2026): que el calendario que la web
-  da a Booking incluya también las reservas de Vrbo, y el que da a Vrbo las de Booking. Nunca se le
-  devuelven a una plataforma sus propias fechas, para que no haya bucles. Así, aunque falle la
-  conexión directa Booking ↔ Vrbo, ninguna reserva se queda sin cerrar en algún sitio. Revisar los
-  avisos de doble reserva para que no salten con las fechas reenviadas.
-
-Lo que haces tú (o Chrome) cuando esté listo:
-- [ ] Vrbo (panel de propietario) → Calendario → Importar/Exportar calendario → «Exportar»: copiar
-      la dirección .ics y pegarla en el panel de la web, en el apartado de Vrbo → «Conectar».
-- [ ] Copiar la dirección «De la web a Vrbo» del panel y pegarla en Vrbo → «Importar calendario».
-- [ ] Dejar en Vrbo el calendario de Booking que ya importa (la web no le pasa a Vrbo las
-      reservas de Booking).
-- [ ] En Booking, el calendario de homeaway.es tiene «Falta importación»: pegar ahí la dirección
-      «Exportar» de Vrbo, para que Booking también vea las reservas de Vrbo.
+Lo que haces tú (o Chrome):
+- [ ] Vrbo → Calendario → Importar/Exportar → «Exportar»: copiar la dirección .ics y pegarla en el
+      panel → Reservas → «Sincronización con Vrbo» → «Conectar».
+- [ ] En Vrbo, el calendario importado «Web Villa Campito» lleva hoy la dirección de BOOKING:
+      sustituirlo por la dirección «De la web a Vrbo» del panel (borrar el de Booking de la web).
+- [ ] Dejar en Vrbo el calendario de Booking y en Booking el de homeaway.es (conexión directa).
+- [ ] Opcional: quitar en Vrbo el bloqueo manual del 6-8 de febrero (ya le llega cerrado desde la web).
 
 ## 4. Revisar y decidir
 - [x] Varios días entre semana: 20 % de descuento en esos días (decidido el 17/12/2026).
