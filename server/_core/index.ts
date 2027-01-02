@@ -197,10 +197,32 @@ async function runMigrations() {
     )`);
     // Sincronización con Booking por iCal.
     await conn.execute(`CREATE TABLE IF NOT EXISTS \`calendarioExterno\` (
-      \`fecha\` VARCHAR(10) NOT NULL PRIMARY KEY,
+      \`fecha\` VARCHAR(10) NOT NULL,
       \`origen\` VARCHAR(20) NOT NULL,
-      \`resumen\` VARCHAR(200) NULL
+      \`resumen\` VARCHAR(200) NULL,
+      \`vistoDesde\` TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (\`fecha\`, \`origen\`),
+      INDEX \`porOrigen\` (\`origen\`, \`fecha\`)
     )`);
+    // Tablas creadas antes de Vrbo: la misma noche puede venir de varios canales.
+    try {
+      await conn.execute("ALTER TABLE `calendarioExterno` ADD COLUMN `vistoDesde` TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP");
+    } catch (err: any) {
+      if (err?.code !== "ER_DUP_FIELDNAME") throw err;
+    }
+    {
+      const [pk] = (await conn.execute(
+        "SELECT COUNT(*) AS n FROM information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'calendarioExterno' AND CONSTRAINT_NAME = 'PRIMARY'"
+      )) as any;
+      if (Number(pk?.[0]?.n ?? 0) === 1) {
+        await conn.execute("ALTER TABLE `calendarioExterno` DROP PRIMARY KEY, ADD PRIMARY KEY (`fecha`, `origen`)");
+      }
+    }
+    try {
+      await conn.execute("ALTER TABLE `calendarioExterno` ADD INDEX `porOrigen` (`origen`, `fecha`)");
+    } catch (err: any) {
+      if (err?.code !== "ER_DUP_KEYNAME") throw err;
+    }
     await conn.execute(`CREATE TABLE IF NOT EXISTS \`sincronizaciones\` (
       \`id\` VARCHAR(20) NOT NULL PRIMARY KEY,
       \`url\` TEXT NULL,
@@ -213,12 +235,16 @@ async function runMigrations() {
       \`conflictosAvisados\` TEXT NULL,
       \`copiasRevisadasAt\` TIMESTAMP NULL,
       \`exportPedidoAt\` TIMESTAMP NULL,
-      \`caidaHuella\` VARCHAR(64) NULL
+      \`caidaHuella\` VARCHAR(64) NULL,
+      \`lecturaAjenaAt\` TIMESTAMP NULL,
+      \`lecturaPropiaAt\` TIMESTAMP NULL
     )`);
     for (const columna of [
       "`copiasRevisadasAt` TIMESTAMP NULL",
       "`exportPedidoAt` TIMESTAMP NULL",
       "`caidaHuella` VARCHAR(64) NULL",
+      "`lecturaAjenaAt` TIMESTAMP NULL",
+      "`lecturaPropiaAt` TIMESTAMP NULL",
     ]) {
       try {
         await conn.execute(`ALTER TABLE \`sincronizaciones\` ADD COLUMN ${columna}`);
@@ -465,10 +491,11 @@ async function startServer() {
       repasarMensajesSinRespuesta().catch((err) => console.error("[Baileys] Repaso de mensajes sin respuesta:", err));
     }, 60_000);
     // Calendario de Booking: al arrancar (con margen) y cada 15 minutos.
+    // Booking y Vrbo (los canales conectados).
     const leerBooking = () =>
       import("../sincronizacionBooking")
-        .then((m) => m.sincronizarBooking())
-        .catch((err) => console.error("[Booking] Sincronización:", err));
+        .then((m) => m.sincronizarTodos())
+        .catch((err) => console.error("[Calendarios] Sincronización:", err));
     setTimeout(leerBooking, 30_000);
     setInterval(leerBooking, 15 * 60_000);
   });

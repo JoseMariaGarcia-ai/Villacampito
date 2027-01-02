@@ -1,4 +1,4 @@
-import { boolean, int, mediumtext, mysqlEnum, mysqlTable, text, timestamp, varchar } from "drizzle-orm/mysql-core";
+import { boolean, index, int, mediumtext, mysqlEnum, mysqlTable, primaryKey, text, timestamp, varchar } from "drizzle-orm/mysql-core";
 
 /**
  * Legacy user table from the original Manus OAuth template.
@@ -273,11 +273,18 @@ export const diaAjustes = mysqlTable("diaAjustes", {
 /* ── Sincronización con Booking (iCal) ── */
 
 /** Noches ocupadas en otro canal (Booking), leídas de su calendario iCal. Se rehacen en cada sincronización. */
-export const calendarioExterno = mysqlTable("calendarioExterno", {
-  fecha: varchar("fecha", { length: 10 }).primaryKey(),
-  origen: varchar("origen", { length: 20 }).notNull(),
-  resumen: varchar("resumen", { length: 200 }),
-});
+export const calendarioExterno = mysqlTable(
+  "calendarioExterno",
+  {
+    fecha: varchar("fecha", { length: 10 }).notNull(),
+    /** Canal: «booking» o «vrbo». */
+    origen: varchar("origen", { length: 20 }).notNull(),
+    resumen: varchar("resumen", { length: 200 }),
+    /** Cuándo apareció por primera vez esa noche en el calendario del canal. */
+    vistoDesde: timestamp("vistoDesde").defaultNow(),
+  },
+  (t) => ({ pk: primaryKey({ columns: [t.fecha, t.origen] }), porOrigen: index("porOrigen").on(t.origen, t.fecha) })
+);
 
 /** Estado de la sincronización (una fila por canal: «booking»). */
 export const sincronizaciones = mysqlTable("sincronizaciones", {
@@ -299,6 +306,10 @@ export const sincronizaciones = mysqlTable("sincronizaciones", {
   exportPedidoAt: timestamp("exportPedidoAt"),
   /** Huella de una lectura con muchas menos noches, pendiente de confirmar. */
   caidaHuella: varchar("caidaHuella", { length: 64 }),
+  /** Última vez que OTRA plataforma leyó la dirección de la web de este canal (peligro de bucle). */
+  lecturaAjenaAt: timestamp("lecturaAjenaAt"),
+  /** Última vez que la propia plataforma (reconocida por su agente) leyó la dirección de la web de este canal. */
+  lecturaPropiaAt: timestamp("lecturaPropiaAt"),
 });
 
 /**

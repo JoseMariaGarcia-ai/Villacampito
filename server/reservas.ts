@@ -164,13 +164,14 @@ export async function diasNoDisponibles(telefonoPropio?: string | null): Promise
   ]);
 }
 
-/** Noches ocupadas en Booking tal como las da su calendario (para pintarlas en el panel). */
-export async function diasDeBooking(): Promise<string[]> {
+/** Noches ocupadas en un canal (Booking o Vrbo) tal como las da su calendario (para pintarlas en el panel). */
+export async function diasDeBooking(canal: "booking" | "vrbo" = "booking"): Promise<string[]> {
   const db = await getDb();
   if (!db) return [];
   const filas = await db
     .select({ fecha: calendarioExterno.fecha })
     .from(calendarioExterno)
+    .where(eq(calendarioExterno.origen, canal))
     .catch(() => [] as Array<{ fecha: string }>);
   return filas.map((f) => f.fecha).sort();
 }
@@ -515,19 +516,19 @@ export async function confirmarPagoDeSesion(sesion: SesionCheckout): Promise<Res
     const manuales = (
       await db.select({ fecha: occupiedDates.date }).from(occupiedDates).where(inArray(occupiedDates.date, dias))
     ).filter((x) => !yaSuyos.has(x.fecha));
-    // Días que Booking ha vendido o cerrado mientras se pagaba (menos lo que vuelva de la propia web).
+    // Días que Booking o Vrbo han vendido o cerrado mientras se pagaba (menos lo que vuelva de la propia web).
     const deBooking = (
       await db
         .select({ fecha: calendarioExterno.fecha, resumen: calendarioExterno.resumen })
         .from(calendarioExterno)
         .where(inArray(calendarioExterno.fecha, dias))
         .catch(() => [] as Array<{ fecha: string; resumen: string | null }>)
-    ).filter((x) => !/\(web\)/i.test(x.resumen ?? ""));
+    ).filter((x) => !/\(web\)|v[ií]a web/i.test(x.resumen ?? ""));
     if (!motivoConflicto && (deOtra.length > 0 || manuales.length > 0)) {
       motivoConflicto = "Pagada, pero esos días ya estaban ocupados. Hay que hablar con el cliente (cambiar fechas o devolver el pago).";
     }
     if (!motivoConflicto && deBooking.length > 0) {
-      motivoConflicto = "Pagada, pero mientras pagaba esos días se ocuparon en Booking. Hay que hablar con el cliente (cambiar fechas o devolver el pago).";
+      motivoConflicto = "Pagada, pero mientras pagaba esos días se ocuparon en Booking o Vrbo. Hay que hablar con el cliente (cambiar fechas o devolver el pago).";
     }
 
     if (motivoConflicto) {

@@ -22,12 +22,15 @@ function AdminCalendar({
   password,
   occupiedDates,
   bookingDates = [],
+  vrboDates = [],
   onRefresh,
 }: {
   password: string;
   occupiedDates: string[];
   /** Días ocupados en Booking: se ven, pero se liberan en Booking, no aquí. */
   bookingDates?: string[];
+  /** Días ocupados en Vrbo: igual que los de Booking. */
+  vrboDates?: string[];
   onRefresh: () => void;
 }) {
   const today = new Date();
@@ -38,6 +41,7 @@ function AdminCalendar({
 
   const occupiedSet = useMemo(() => new Set(occupiedDates), [occupiedDates]);
   const bookingSet = useMemo(() => new Set(bookingDates), [bookingDates]);
+  const vrboSet = useMemo(() => new Set(vrboDates), [vrboDates]);
 
   const addMutation = trpc.calendar.addDates.useMutation({
     onSuccess: () => { setSelected(new Set()); onRefresh(); },
@@ -130,12 +134,14 @@ function AdminCalendar({
           const dateStr = toDateStr(year, month, day);
           const isOccupied = occupiedSet.has(dateStr);
           const enBooking = bookingSet.has(dateStr);
+          const enVrbo = vrboSet.has(dateStr);
+          const etiquetaCanal = [enBooking ? "Booking" : "", enVrbo ? "Vrbo" : ""].filter(Boolean).join("·");
           const isSelected = selected.has(dateStr);
           const isToday = dateStr === todayStr;
           const canSelect = mode === "add" ? !isOccupied : isOccupied;
 
           let bgClass = "bg-white hover:bg-gray-50";
-          if (enBooking && !isOccupied) bgClass = "bg-[#003580] text-white";
+          if ((enBooking || enVrbo) && !isOccupied) bgClass = enBooking ? "bg-[#003580] text-white" : "bg-[#1e3f8a] text-white";
           if (isOccupied && !isSelected) bgClass = "bg-red-400 text-white";
           if (isSelected && mode === "add") bgClass = "bg-red-500 text-white";
           if (isSelected && mode === "remove") bgClass = "bg-green-500 text-white";
@@ -150,7 +156,7 @@ function AdminCalendar({
               } ${isToday ? "ring-2 ring-blue-400" : ""}`}
             >
               {day}
-              {enBooking && <span className="absolute inset-x-0 bottom-0.5 text-center text-[8px] leading-none opacity-90">Booking</span>}
+              {etiquetaCanal && <span className="absolute inset-x-0 bottom-0.5 text-center text-[8px] leading-none opacity-90">{etiquetaCanal}</span>}
             </button>
           );
         })}
@@ -161,6 +167,9 @@ function AdminCalendar({
         <span className="flex items-center gap-1"><span className="w-3 h-3 rounded bg-red-400 border border-red-500" /> Ocupado</span>
         {bookingSet.size > 0 && (
           <span className="flex items-center gap-1"><span className="w-3 h-3 rounded bg-[#003580]" /> Ocupado en Booking (se cambia en Booking)</span>
+        )}
+        {vrboSet.size > 0 && (
+          <span className="flex items-center gap-1"><span className="w-3 h-3 rounded bg-[#1e3f8a]" /> Ocupado en Vrbo (se cambia en Vrbo)</span>
         )}
         <span className="flex items-center gap-1"><span className="w-3 h-3 rounded ring-2 ring-blue-400" /> Hoy</span>
         {mode === "add" && <span className="flex items-center gap-1"><span className="w-3 h-3 rounded bg-red-500" /> Seleccionado (marcar)</span>}
@@ -831,6 +840,7 @@ export default function Admin() {
                   password={password}
                   occupiedDates={data?.dates ?? []}
                   bookingDates={data?.booking ?? []}
+                  vrboDates={(data as any)?.vrbo ?? []}
                   onRefresh={() => refetch()}
                 />
               )}

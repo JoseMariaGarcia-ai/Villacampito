@@ -180,11 +180,34 @@ export function urlBookingValida(url: string): boolean {
   }
 }
 
+/** Dominios de Vrbo (y sus marcas de HomeAway) desde los que se acepta leer el calendario. */
+const DOMINIOS_VRBO = ["vrbo.com", "homeaway.com", "homeaway.es", "homeaway.co.uk", "abritel.fr", "fewo-direkt.de", "stayz.com.au", "bookabach.co.nz"];
+
+/** Dirección «Exportar calendario» de Vrbo (también http: algunas lo dan así). */
+export function urlVrboValida(url: string): boolean {
+  try {
+    const u = new URL(url.trim());
+    return (
+      (u.protocol === "https:" || u.protocol === "http:") &&
+      !u.username &&
+      !u.password &&
+      !u.port &&
+      DOMINIOS_VRBO.some((d) => u.hostname === d || u.hostname.endsWith(`.${d}`))
+    );
+  } catch {
+    return false;
+  }
+}
+
 /** La dirección de Booking lleva una clave: en el panel solo se enseña el principio. */
 export function urlEnmascarada(url: string): string {
   try {
     const u = new URL(url);
-    return `${u.protocol}//${u.hostname}${u.pathname}${u.search ? "?…" : ""}`;
+    // La clave puede ir en la consulta (Booking) o en la ruta (Vrbo): se enseña solo el principio.
+    const partes = u.pathname.split("/");
+    const ultima = partes.pop() ?? "";
+    const ruta = [...partes, ultima.length > 6 ? `${ultima.slice(0, 3)}…` : ultima].join("/");
+    return `${u.protocol}//${u.hostname}${ruta}${u.search ? "?…" : ""}`;
   } catch {
     return "…";
   }
